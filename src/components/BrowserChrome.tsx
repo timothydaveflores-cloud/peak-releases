@@ -100,6 +100,9 @@ interface BrowserChromeProps {
   onOpenFind?: () => void;
   onOpenTabSearch?: () => void;
   onOpenReaderMode?: () => void;
+  onOpenSitePassport?: () => void;
+  vaultUnlocked?: boolean;
+  vaultMatchCount?: number;
   onOpenSettings?: () => void;
   onNewTab: (url?: string) => void;
   onOpenPage?: (url: string) => void;
@@ -182,6 +185,9 @@ export function BrowserChrome({
   onOpenFind,
   onOpenTabSearch,
   onOpenReaderMode,
+  onOpenSitePassport,
+  vaultUnlocked = false,
+  vaultMatchCount = 0,
   onOpenSettings,
   onNewTab,
   onOpenPage,
@@ -710,13 +716,21 @@ export function BrowserChrome({
         {/* Omnibox / Address Bar */}
         <div className="relative flex-1 min-w-0">
           <form onSubmit={submitAddress} className="relative flex items-center">
-            <span className="absolute left-3 text-[var(--vesper-text-subtle)] pointer-events-none flex items-center">
-              {isInternalUrl(activeTab.url) ? (
+            {isInternalUrl(activeTab.url) ? (
+              <span className="absolute left-3 text-[var(--vesper-text-subtle)] pointer-events-none flex items-center">
                 <KeyRound className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
-              ) : (
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenSitePassport?.()}
+                title="Site Passport — Permissions, Vault Autofill & Forget This Site"
+                aria-label="Open Site Passport"
+                className="absolute left-2 p-1 rounded hover:bg-[var(--vesper-surface-hover)] flex items-center cursor-pointer"
+              >
                 <Lock className="w-3.5 h-3.5 text-[var(--vesper-success)]" />
-              )}
-            </span>
+              </button>
+            )}
             <input
               ref={addressRef}
               type="text"
@@ -766,9 +780,9 @@ export function BrowserChrome({
                   ? 'pr-3'
                   : onZoomChange
                     ? Math.abs(zoomFactor - 1) > 0.01
-                      ? 'pr-44'
-                      : 'pr-36'
-                    : 'pr-16'
+                      ? 'pr-52'
+                      : 'pr-44'
+                    : 'pr-24'
               } ${
                 isCompact ? 'py-1.5 text-xs' : 'py-2 text-[13px]'
               } font-mono rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:bg-[var(--vesper-surface)] focus:outline-none transition-colors`}
@@ -821,6 +835,29 @@ export function BrowserChrome({
                     )}
                     <span className="w-px h-3.5 bg-[var(--vesper-border)] mx-0.5" aria-hidden="true" />
                   </div>
+                )}
+                {onOpenSitePassport && (
+                  <button
+                    type="button"
+                    onClick={onOpenSitePassport}
+                    title={
+                      vaultUnlocked && vaultMatchCount > 0
+                        ? `${vaultMatchCount} saved Vault login${vaultMatchCount === 1 ? '' : 's'} — click to autofill`
+                        : vaultUnlocked
+                          ? 'Vault Autofill & Site Passport'
+                          : 'Unlock Vault / Site Passport'
+                    }
+                    aria-label="Vault Autofill and Site Passport"
+                    className="relative p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-accent)] cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {vaultUnlocked && vaultMatchCount > 0 && (
+                      <span
+                        className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-[var(--vesper-accent)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
                 )}
                 {onOpenReaderMode && (
                   <button

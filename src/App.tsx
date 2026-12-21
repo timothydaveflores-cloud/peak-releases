@@ -59,6 +59,8 @@ import { PageContextMenu } from './components/PageContextMenu';
 import { FindInPageBar } from './components/FindInPageBar';
 import { TabSearchModal } from './components/TabSearchModal';
 import { ReaderModeOverlay, type ReaderArticle } from './components/ReaderModeOverlay';
+import { SitePassportModal } from './components/SitePassportModal';
+import type { CapturedLoginPayload, VaultFillRequest } from './components/pages/WebViewport';
 import { SettingsModal } from './components/SettingsModal';
 
 const PROFILES_STORAGE_KEY = 'peak_profiles_v1';
@@ -366,6 +368,11 @@ export default function App() {
   const [zoomFactor, setZoomFactor] = useState<number>(1);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [sitePassportOpen, setSitePassportOpen] = useState(false);
+  const [vaultFillRequest, setVaultFillRequest] = useState<VaultFillRequest | null>(null);
+  const [vaultFillNotice, setVaultFillNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [pendingLoginSave, setPendingLoginSave] = useState<(CapturedLoginPayload & { existingId?: string }) | null>(null);
+  const [showPendingPw, setShowPendingPw] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
@@ -613,6 +620,191 @@ export default function App() {
   const activeDomainKey = isInternalUrl(activeTab.url)
     ? ''
     : extractDomain(activeTab.url).toLowerCase();
+
+  const activeOrigin = useMemo(() => {
+    if (isInternalUrl(activeTab.url)) return '';
+    try {
+      const parsed = new URL(
+        /^https?:\/\//i.test(activeTab.url) ? activeTab.url : `https://${activeTab.url}`
+      );
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+      return parsed.origin;
+    } catch {
+      return '';
+    }
+  }, [activeTab.url]);
+
+  const matchingVaultLogins = useMemo(() => {
+    if (!vaultItems || !activeDomainKey) return [];
+    const pageHost = activeDomainKey.replace(/^www\./, '');
+    if (!pageHost.includes('.')) return [];
+    return vaultItems.filter((item) => {
+      if (item.category !== 'Credential' || !item.url) return false;
+      try {
+        const entryHost = new URL(
+          /^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`
+        ).hostname
+          .toLowerCase()
+          .replace(/^www\./, '');
+        if (!entryHost.includes('.')) return false;
+        return (
+          pageHost === entryHost ||
+          pageHost.endsWith(`.${entryHost}`) ||
+          entryHost.endsWith(`.${pageHost}`)
+        );
+      } catch {
+        return false;
+      }
+    });
+  }, [vaultItems, activeDomainKey]);
+
+  const handleSetSitePermission = useCallback(
+    (origin: string, permission: SitePermissionKey, decision: 'ask' | 'allow' | 'block') => {
+      updateCurrentProfile((p) => {
+        const rest = (p.sitePermissions ?? []).filter(
+          (r) => !(r.origin === origin && r.permission === permission)
+        );
+        if (decision === 'ask') {
+          return { ...p, sitePermissions: rest };
+        }
+        const added: SitePermissionRule = {
+          id: `perm-${Date.now()}-${permission}`,
+          origin,
+          permission,
+          decision,
+          updatedAt: Date.now(),
+        };
+        return { ...p, sitePermissions: [added, ...rest] };
+      });
+    },
+    [updateCurrentProfile]
+  );
+
+  const handleTriggerVaultAutofill = useCallback(
+    (item: VaultItem) => {
+      if (!activeOrigin) return;
+      setVaultFillNotice(null);
+      setVaultFillRequest({
+        seq: Date.now(),
+        expectedOrigin: activeOrigin,
+        username: item.username ?? '',
+        password: item.secret,
+      });
+    },
+    [activeOrigin]
+  );
+
+  const handleVaultFillResult = useCallback((ok: boolean, message: string) => {
+    setVaultFillNotice({ ok, message });
+  }, []);
+
+  const handleLoginCaptured = useCallback(
+    (payload: CapturedLoginPayload) => {
+      // Only prompt when Vault is unlocked (never buffer plaintext while locked or in private mode)
+      if (!vaultItems || isPrivate) return;
+      const pageHost = payload.domain.toLowerCase().replace(/^www\./, '');
+      const matching = vaultItems.filter((item) => {
+        if (item.category !== 'Credential' || !item.url) return false;
+        try {
+          const h = new URL(/^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`)
+            .hostname.toLowerCase()
+            .replace(/^www\./, '');
+          return h === pageHost || pageHost.endsWith(`.${h}`) || h.endsWith(`.${pageHost}`);
+        } catch {
+          return false;
+        }
+      });
+      const exactMatch = matching.find(
+        (item) => (item.username ?? '').toLowerCase() === payload.username.toLowerCase() && item.secret === payload.password
+      );
+      if (exactMatch) return;
+      const sameUser = payload.username
+        ? matching.find((item) => (item.username ?? '').toLowerCase() === payload.username.toLowerCase())
+        : undefined;
+      setShowPendingPw(false);
+      setPendingLoginSave({
+        ...payload,
+        existingId: sameUser?.id,
+      });
+    },
+    [vaultItems, isPrivate]
+  );
+
+  const handleSaveCapturedLogin = async () => {
+    if (!pendingLoginSave || !vaultItems) return;
+    const { domain, origin, username, password, existingId } = pendingLoginSave;
+    if (existingId) {
+      const next = vaultItems.map((item) =>
+        item.id === existingId
+          ? { ...item, username: username || item.username, secret: password, updatedAt: Date.now() }
+          : item
+      );
+      await handleUpdateVaultItems(next);
+    } else {
+      const title = domain
+        .split('.')[0]
+        .replace(/^./, (c) => c.toUpperCase());
+      const nextItem: VaultItem = {
+        id: `vault-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: title || domain,
+        category: 'Credential',
+        username: username || undefined,
+        secret: password,
+        url: origin,
+        updatedAt: Date.now(),
+      };
+      await handleUpdateVaultItems([nextItem, ...vaultItems]);
+    }
+    setPendingLoginSave(null);
+    setShowPendingPw(false);
+  };
+
+  const handleForgetCurrentSite = useCallback(
+    async (origin: string, domain: string): Promise<boolean> => {
+      const targetPartition = isPrivate
+        ? 'incognito'
+        : profileId === 'work'
+          ? 'persist:work'
+          : 'persist:standard';
+      try {
+        if (window.peakDesktop?.clearSiteData && targetPartition !== 'incognito') {
+          await window.peakDesktop.clearSiteData(targetPartition, origin);
+        }
+      } catch {
+        // continue clearing local Peak records
+      }
+      const cleanDomain = domain.toLowerCase().replace(/^www\./, '');
+      updateCurrentProfile((p) => ({
+        ...p,
+        sitePermissions: (p.sitePermissions ?? []).filter((r) => r.origin !== origin),
+        recentUrls: (p.recentUrls ?? []).filter((entry) => {
+          try {
+            const h = new URL(entry.url).hostname.toLowerCase().replace(/^www\./, '');
+            return h !== cleanDomain && !h.endsWith(`.${cleanDomain}`);
+          } catch {
+            return true;
+          }
+        }),
+      }));
+      if (domain) {
+        setSiteZoomMap((prev) => {
+          const copy = { ...prev };
+          delete copy[domain.toLowerCase()];
+          try {
+            localStorage.setItem(SITE_ZOOM_KEY, JSON.stringify(copy));
+          } catch {
+            // ignore storage errors
+          }
+          return copy;
+        });
+        if (domain.toLowerCase() === activeDomainKey) {
+          setZoomFactor(1);
+        }
+      }
+      return true;
+    },
+    [isPrivate, profileId, updateCurrentProfile, activeDomainKey]
+  );
 
   // Apply saved per-site zoom whenever switching tabs or navigating domains
   useEffect(() => {
@@ -1829,6 +2021,10 @@ export default function App() {
     setVaultDek(null);
     setVaultLegacyPass(null);
     setVaultRecoveredMode(false);
+    setVaultFillRequest(null);
+    setVaultFillNotice(null);
+    setPendingLoginSave(null);
+    setShowPendingPw(false);
   }, []);
 
   const handleUnlockVault = (
@@ -2171,6 +2367,9 @@ export default function App() {
               onAudibleChange={handleWebviewAudible}
               readerRequestSeq={isTabActive ? readerRequestSeq : 0}
               onReaderExtracted={isTabActive ? handleReaderExtracted : undefined}
+              vaultFillRequest={isTabActive ? vaultFillRequest : null}
+              onVaultFillResult={isTabActive ? handleVaultFillResult : undefined}
+              onLoginCaptured={isPrivate ? undefined : handleLoginCaptured}
               findRequest={isTabActive ? findRequest : null}
               onFoundInPage={isTabActive ? handleFoundInPage : undefined}
               onToggleBookmark={handleToggleBookmarkCurrent}
@@ -2219,6 +2418,12 @@ export default function App() {
       onOpenFind={() => setFindOpen(true)}
       onOpenTabSearch={() => setTabSearchOpen(true)}
       onOpenReaderMode={handleOpenReaderMode}
+      onOpenSitePassport={() => {
+        setVaultFillNotice(null);
+        setSitePassportOpen(true);
+      }}
+      vaultUnlocked={vaultItems !== null}
+      vaultMatchCount={matchingVaultLogins.length}
       onOpenSettings={() => setSettingsOpen(true)}
       onNewTab={handleNewTab}
       onOpenPage={handleOpenInternalPage}
@@ -2403,9 +2608,32 @@ export default function App() {
         onClose={() => setReaderOpen(false)}
       />
 
+      <SitePassportModal
+        open={sitePassportOpen}
+        origin={activeOrigin}
+        domain={activeDomainKey}
+        isPrivate={isPrivate}
+        profileName={activeProfile.name}
+        isDesktop={isDesktop}
+        sitePermissions={activeProfile.sitePermissions ?? []}
+        zoomFactor={zoomFactor}
+        vaultUnlocked={vaultItems !== null}
+        matchingLogins={matchingVaultLogins}
+        vaultFillNotice={vaultFillNotice}
+        onSetPermission={handleSetSitePermission}
+        onZoomChange={(next) => applySiteZoom(next)}
+        onAutofillLogin={handleTriggerVaultAutofill}
+        onOpenVault={() => handleOpenInternalPage('peak://vault')}
+        onForgetSite={handleForgetCurrentSite}
+        onReloadSite={() => setReloadKey((k) => k + 1)}
+        onClose={() => setSitePassportOpen(false)}
+      />
       <SettingsModal
         open={settingsOpen}
         siteZoomMap={siteZoomMap}
+        sitePermissions={activeProfile.sitePermissions ?? []}
+        onToggleSitePermission={handleToggleSitePermission}
+        onRemoveSitePermission={handleRemoveSitePermission}
         onChangeSiteZoom={(domain, nextZoom) => {
           const clamped = Math.min(2.5, Math.max(0.5, Number(nextZoom.toFixed(2))));
           setSiteZoomMap((prev) => {
@@ -2435,6 +2663,62 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
       />
 
+      {pendingLoginSave && vaultItems !== null && (
+        <div
+          role="dialog"
+          aria-label="Save login to Peak Vault"
+          className="fixed top-24 right-5 z-[130] w-80 rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-2xl p-4 space-y-3"
+        >
+          <div className="space-y-0.5">
+            <p className="font-display font-semibold text-xs">
+              {pendingLoginSave.existingId
+                ? `Update password for ${pendingLoginSave.domain}?`
+                : `Save login for ${pendingLoginSave.domain}?`}
+            </p>
+            <p className="text-[11px] text-[var(--vesper-text-muted)]">
+              Stored encrypted inside your Peak Vault.
+            </p>
+          </div>
+          <div className="space-y-1.5 text-xs">
+            {pendingLoginSave.username && (
+              <div className="px-2.5 py-1.5 rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-canvas)] border border-[var(--vesper-border)] font-mono text-[11px] truncate">
+                {pendingLoginSave.username}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-canvas)] border border-[var(--vesper-border)] font-mono text-[11px]">
+              <span className="truncate">
+                {showPendingPw ? pendingLoginSave.password : '•'.repeat(Math.min(18, Math.max(8, pendingLoginSave.password.length)))}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPendingPw((v) => !v)}
+                className="text-[10px] font-sans text-[var(--vesper-accent)] hover:underline shrink-0 cursor-pointer"
+              >
+                {showPendingPw ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPendingLoginSave(null);
+                setShowPendingPw(false);
+              }}
+              className="px-2.5 py-1.5 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+            >
+              Not now
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveCapturedLogin()}
+              className="px-3 py-1.5 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] hover:bg-[var(--vesper-accent-hover)] cursor-pointer"
+            >
+              {pendingLoginSave.existingId ? 'Update Password' : 'Save to Vault'}
+            </button>
+          </div>
+        </div>
+      )}
       <OfflineIndicator />
     </BrowserChrome>
   );

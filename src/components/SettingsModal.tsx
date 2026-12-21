@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, RotateCcw, Minus, Plus, Trash2, Settings } from 'lucide-react';
-import type { DownloadSettingsState } from '../types/browser';
+import type { DownloadSettingsState, SitePermissionRule } from '../types/browser';
 
 interface SettingsModalProps {
   open: boolean;
   siteZoomMap: Record<string, number>;
+  sitePermissions?: SitePermissionRule[];
+  onToggleSitePermission?: (id: string) => void;
+  onRemoveSitePermission?: (id: string) => void;
   onChangeSiteZoom: (domain: string, nextZoom: number) => void;
   onResetAllZoom: () => void;
   onClose: () => void;
@@ -13,6 +16,9 @@ interface SettingsModalProps {
 export function SettingsModal({
   open,
   siteZoomMap,
+  sitePermissions = [],
+  onToggleSitePermission,
+  onRemoveSitePermission,
   onChangeSiteZoom,
   onResetAllZoom,
   onClose,
@@ -83,9 +89,9 @@ export function SettingsModal({
           <div className="flex items-center gap-2">
             <Settings className="w-4 h-4 text-[var(--vesper-accent)]" />
             <div>
-              <h2 className="font-display font-semibold text-sm">Downloads &amp; Site Zoom</h2>
+              <h2 className="font-display font-semibold text-sm">Downloads, Zoom &amp; Permissions</h2>
               <p className="text-[11px] text-[var(--vesper-text-muted)]">
-                Choose where files save and manage per-site zoom levels.
+                Choose where files save and manage per-site zoom and permissions.
               </p>
             </div>
           </div>
@@ -231,6 +237,60 @@ export function SettingsModal({
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Per-Site Permissions Section */}
+          <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--vesper-text-muted)]">
+              Saved Site Permissions ({sitePermissions.length})
+            </h3>
+            {sitePermissions.length === 0 ? (
+              <div className="rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] p-5 text-center text-xs text-[var(--vesper-text-muted)]">
+                No site permissions saved yet. Click the lock icon in the address bar on any site to configure Camera, Mic, Location, or Notifications.
+              </div>
+            ) : (
+              <div className="rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] divide-y divide-[var(--vesper-border)]">
+                {sitePermissions.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-mono truncate">{rule.origin}</p>
+                      <p className="text-[10px] text-[var(--vesper-text-muted)] capitalize">
+                        {rule.permission.replace('-', ' ')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleSitePermission && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSitePermission(rule.id)}
+                          className={`px-2 py-1 text-[10px] font-medium rounded border capitalize cursor-pointer ${
+                            rule.decision === 'allow'
+                              ? 'border-[var(--vesper-success)]/40 bg-[var(--vesper-accent-soft)] text-[var(--vesper-success)]'
+                              : 'border-[var(--vesper-danger)]/40 bg-[var(--vesper-danger)]/10 text-[var(--vesper-danger)]'
+                          }`}
+                        >
+                          {rule.decision}
+                        </button>
+                      )}
+                      {onRemoveSitePermission && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveSitePermission(rule.id)}
+                          title="Reset to Ask"
+                          aria-label={`Remove ${rule.permission} rule for ${rule.origin}`}
+                          className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-danger)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}

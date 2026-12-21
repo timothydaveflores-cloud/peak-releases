@@ -5,6 +5,7 @@ import type { ReaderArticle } from '../ReaderModeOverlay';
 import { extractDomain } from '../../utils/bookmarks';
 
 interface WebviewLike extends HTMLElement {
+  getURL?: () => string;
   loadURL?: (url: string) => Promise<void> | void;
   setZoomFactor?: (factor: number) => void;
   setAudioMuted?: (muted: boolean) => void;
@@ -19,6 +20,20 @@ interface FindRequest {
   forward: boolean;
   seq: number;
   active: boolean;
+}
+
+export interface VaultFillRequest {
+  seq: number;
+  expectedOrigin: string;
+  username: string;
+  password: string;
+}
+
+export interface CapturedLoginPayload {
+  origin: string;
+  domain: string;
+  username: string;
+  password: string;
 }
 
 interface WebViewportProps {
@@ -36,6 +51,9 @@ interface WebViewportProps {
   onAudibleChange?: (tabId: string, audible: boolean) => void;
   readerRequestSeq?: number;
   onReaderExtracted?: (article: ReaderArticle | null, error: string | null) => void;
+  vaultFillRequest?: VaultFillRequest | null;
+  onVaultFillResult?: (ok: boolean, message: string) => void;
+  onLoginCaptured?: (payload: CapturedLoginPayload) => void;
   findRequest?: FindRequest | null;
   onFoundInPage?: (activeMatch: number, totalMatches: number) => void;
   onToggleBookmark: () => void;
@@ -119,6 +137,9 @@ export function WebViewport({
   onAudibleChange,
   readerRequestSeq = 0,
   onReaderExtracted,
+  vaultFillRequest = null,
+  onVaultFillResult,
+  onLoginCaptured,
   findRequest = null,
   onFoundInPage,
   onToggleBookmark,
@@ -379,6 +400,215 @@ export function WebViewport({
         onReaderExtracted(null, 'Could not read this page right now.');
       });
   }, [isActive, readerRequestSeq, isElectron, onReaderExtracted]);
+
+  // Origin-verified Vault password autofill (active tab only)
+  useEffect(() => {
+    if (!isActive || !vaultFillRequest || !vaultFillRequest.seq || !onVaultFillResult) return;
+    if (!isElectron) {
+      onVaultFillResult(false, 'Autofill works inside Peak Desktop (.exe).');
+      return;
+    }
+    const el = webviewRef.current;
+    if (!el || typeof el.executeJavaScript !== 'function') {
+      onVaultFillResult(false, 'Page is not ready yet — try Copy buttons.');
+      return;
+    }
+    try {
+      const currentUrl = typeof el.getURL === 'function' ? el.getURL() : url;
+      const currentOrigin = new URL(currentUrl).origin;
+      if (currentOrigin !== vaultFillRequest.expectedOrigin) {
+        onVaultFillResult(false, 'Site changed — autofill cancelled for safety.');
+        return;
+      }
+    } catch {
+      onVaultFillResult(false, 'Could not verify site origin — autofill cancelled.');
+      return;
+    }
+    const userJson = JSON.stringify(vaultFillRequest.username);
+    const passJson = JSON.stringify(vaultFillRequest.password);
+    const filler = `(() => {
+      const USER = ${userJson};
+      const PASS = ${passJson};
+      const isVisible = (node) => {
+        if (!node) return false;
+        const r = node.getBoundingClientRect();
+        const st = window.getComputedStyle(node);
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && !node.disabled && !node.readOnly;
+      };
+      const setNative = (node, val) => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(node, val);
+        else node.value = val;
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      const inputs = Array.from(document.querySelectorAll('input')).filter(isVisible);
+      const pwInput = inputs.find((n) => (n.type || '').toLowerCase() === 'password');
+      const scope = pwInput && pwInput.form ? Array.from(pwInput.form.querySelectorAll('input')).filter(isVisible) : inputs;
+      const userCandidates = scope.filter((n) => {
+        const t = (n.type || 'text').toLowerCase();
+        if (!['text', 'email', 'tel', ''].includes(t)) return false;
+        if (pwInput && n === pwInput) return false;
+        return true;
+      });
+      const userInput = userCandidates.find((n) => {
+        const hint = ((n.autocomplete || '') + ' ' + (n.name || '') + ' ' + (n.id || '') + ' ' + (n.placeholder || '')).toLowerCase();
+        return /email|user|login|account|identifier|phone/.test(hint);
+      }) || (pwInput ? userCandidates[userCandidates.length - 1] : null) || userCandidates[0] || null;
+      let filledUser = false;
+      let filledPass = false;
+      if (USER && userInput) { setNative(userInput, USER); filledUser = true; }
+      if (PASS && pwInput) { setNative(pwInput, PASS); filledPass = true; }
+      return { filledUser, filledPass };
+    })()`;
+    el.executeJavaScript(filler, true)
+      .then((res) => {
+        const r = (res && typeof res === 'object' ? res : {}) as { filledUser?: boolean; filledPass?: boolean };
+        if (r.filledUser && r.filledPass) {
+          onVaultFillResult(true, 'Filled username and password.');
+        } else if (r.filledPass) {
+          onVaultFillResult(true, 'Filled password field.');
+        } else if (r.filledUser) {
+          onVaultFillResult(true, 'Filled username/email — continue to the password step.');
+        } else {
+          onVaultFillResult(false, 'No login box detected on this page — use Copy buttons.');
+        }
+      })
+      .catch(() => {
+        onVaultFillResult(false, 'Could not autofill this page — use Copy buttons.');
+      });
+  }, [isActive, vaultFillRequest, isElectron, url, onVaultFillResult]);
+
+  // Auto-detect submitted email/password forms so Peak can prompt to save in Vault (never in Private mode)
+  const loginNonceRef = useRef<string>('');
+  useEffect(() => {
+    if (!isElectron || isPrivate || !onLoginCaptured) return;
+    const el = webviewRef.current;
+    if (!el) return;
+    if (!loginNonceRef.current) {
+      const bytes = new Uint8Array(12);
+      crypto.getRandomValues(bytes);
+      loginNonceRef.current =
+        '__PK_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('') + ':';
+    }
+    const nonce = loginNonceRef.current;
+
+    const injectWatcher = () => {
+      if (typeof el.executeJavaScript !== 'function') return;
+      try {
+        const currentUrl = typeof el.getURL === 'function' ? el.getURL() : url;
+        if (!/^https?:\/\//i.test(currentUrl)) return;
+      } catch {
+        return;
+      }
+      const nonceJson = JSON.stringify(nonce);
+      const watcher = `(() => {
+        try {
+          if (window.__peakLoginWatcher) return;
+          window.__peakLoginWatcher = true;
+          const NONCE = ${nonceJson};
+          const emitDebug = (console && typeof console.debug === 'function')
+            ? console.debug.bind(console)
+            : (console && typeof console.log === 'function' ? console.log.bind(console) : null);
+          if (!emitDebug) return;
+          let lastUser = '';
+          let lastPass = '';
+          let lastEmitKey = '';
+          let lastEmitAt = 0;
+          const looksLikeUser = (n) => {
+            if (!n || n.tagName !== 'INPUT') return false;
+            const t = (n.type || 'text').toLowerCase();
+            if (t === 'email') return true;
+            if (!['text', 'tel', ''].includes(t)) return false;
+            const hint = ((n.autocomplete || '') + ' ' + (n.name || '') + ' ' + (n.id || '') + ' ' + (n.placeholder || '')).toLowerCase();
+            return /email|user|login|account|identifier|phone/.test(hint);
+          };
+          const trackInput = (e) => {
+            const target = e.target;
+            if (!target || target.tagName !== 'INPUT') return;
+            const t = (target.type || 'text').toLowerCase();
+            if (t === 'password') {
+              if (target.value && target.value.length <= 256) lastPass = target.value;
+            } else if (looksLikeUser(target)) {
+              const val = (target.value || '').trim();
+              if (val && val.length <= 200) lastUser = val;
+            }
+          };
+          document.addEventListener('input', trackInput, true);
+          document.addEventListener('change', trackInput, true);
+          const tryCapture = (root) => {
+            const scope = root && root.querySelectorAll ? root : document;
+            const pws = Array.from(scope.querySelectorAll('input[type="password"]'));
+            const pw = pws.find((n) => n.value && n.value.length > 0 && n.value.length <= 256);
+            const p = (pw && pw.value) || lastPass;
+            if (!p || p.length > 256) return;
+            const formScope = pw && pw.form
+              ? Array.from(pw.form.querySelectorAll('input'))
+              : Array.from(document.querySelectorAll('input'));
+            const userNode = formScope.find((n) => n !== pw && looksLikeUser(n) && (n.value || '').trim());
+            const fallbackUser = formScope.find((n) => n !== pw && ['text', 'email', ''].includes((n.type || 'text').toLowerCase()) && (n.value || '').trim());
+            const u = ((userNode && userNode.value) || (fallbackUser && fallbackUser.value) || lastUser || '').trim().slice(0, 200);
+            const key = JSON.stringify([u, p]);
+            const now = Date.now();
+            if (key === lastEmitKey && now - lastEmitAt < 2500) return;
+            lastEmitKey = key;
+            lastEmitAt = now;
+            lastPass = '';
+            emitDebug(NONCE + JSON.stringify({ u, p }));
+          };
+          document.addEventListener('submit', (e) => {
+            try { tryCapture(e.target); } catch {}
+          }, true);
+          document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target && (e.target.type || '').toLowerCase() === 'password') {
+              try { tryCapture(e.target.form || document); } catch {}
+            }
+          }, true);
+          document.addEventListener('click', (e) => {
+            const btn = e.target && e.target.closest ? e.target.closest('button, input[type="submit"], [role="button"]') : null;
+            if (!btn) return;
+            const hint = ((btn.getAttribute('aria-label') || '') + ' ' + (btn.getAttribute('title') || '') + ' ' + (btn.textContent || '')).toLowerCase();
+            if (/show|hide|reveal|toggle|visibility|eye|cancel|close/.test(hint)) return;
+            const isSubmit = (btn.type || '').toLowerCase() === 'submit' || /sign\\s*in|log\\s*in|login|submit|continue|next/.test(hint);
+            if (!isSubmit) return;
+            try { tryCapture(btn.form || document); } catch {}
+          }, true);
+        } catch {}
+      })()`;
+      el.executeJavaScript(watcher, false).catch(() => {});
+    };
+
+    const handleConsole = (ev: Event) => {
+      const msg = (ev as Event & { message?: string }).message;
+      if (typeof msg !== 'string' || !msg.startsWith(nonce)) return;
+      try {
+        const parsed = JSON.parse(msg.slice(nonce.length)) as { u?: unknown; p?: unknown };
+        const password = typeof parsed.p === 'string' ? parsed.p : '';
+        const username = typeof parsed.u === 'string' ? parsed.u.trim() : '';
+        if (!password || password.length > 256) return;
+        const rawUrl = typeof el.getURL === 'function' ? el.getURL() : url;
+        const u = new URL(rawUrl);
+        if (u.protocol !== 'https:' && u.protocol !== 'http:') return;
+        const domain = u.hostname.toLowerCase().replace(/^www\./, '');
+        if (!domain) return;
+        onLoginCaptured({
+          origin: u.origin,
+          domain,
+          username: username.slice(0, 200),
+          password,
+        });
+      } catch {
+        // ignore malformed message
+      }
+    };
+
+    el.addEventListener('dom-ready', injectWatcher);
+    el.addEventListener('console-message', handleConsole);
+    return () => {
+      el.removeEventListener('dom-ready', injectWatcher);
+      el.removeEventListener('console-message', handleConsole);
+    };
+  }, [isElectron, isPrivate, webviewKey, url, onLoginCaptured]);
 
   // Tabs hidden with display:none can lose mouse/keyboard focus when shown again.
   // Nudge layout and give the page focus whenever this tab becomes active.

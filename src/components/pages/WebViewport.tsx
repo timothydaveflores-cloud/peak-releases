@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink, AlertCircle } from 'lucide-react';
 import type { ProfileId, ShieldSettings } from '../../types/browser';
+import type { ReaderArticle } from '../ReaderModeOverlay';
 import { extractDomain } from '../../utils/bookmarks';
 
 interface WebviewLike extends HTMLElement {
   loadURL?: (url: string) => Promise<void> | void;
   setZoomFactor?: (factor: number) => void;
+  setAudioMuted?: (muted: boolean) => void;
+  isCurrentlyAudible?: () => boolean;
+  executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
   findInPage?: (text: string, options?: { forward?: boolean; findNext?: boolean }) => number;
   stopFindInPage?: (action: 'clearSelection' | 'keepSelection' | 'activateSelection') => void;
 }
@@ -27,6 +31,11 @@ interface WebViewportProps {
   isBookmarked: boolean;
   zoomFactor?: number;
   isActive?: boolean;
+  muted?: boolean;
+  pauseHiddenVideos?: boolean;
+  onAudibleChange?: (tabId: string, audible: boolean) => void;
+  readerRequestSeq?: number;
+  onReaderExtracted?: (article: ReaderArticle | null, error: string | null) => void;
   findRequest?: FindRequest | null;
   onFoundInPage?: (activeMatch: number, totalMatches: number) => void;
   onToggleBookmark: () => void;
@@ -105,6 +114,11 @@ export function WebViewport({
   isBookmarked,
   zoomFactor = 1,
   isActive = true,
+  muted = false,
+  pauseHiddenVideos = false,
+  onAudibleChange,
+  readerRequestSeq = 0,
+  onReaderExtracted,
   findRequest = null,
   onFoundInPage,
   onToggleBookmark,
@@ -132,6 +146,7 @@ export function WebViewport({
   const initialSrcRef = useRef(url);
   const lastReportedUrlRef = useRef(url);
   const prevTabKeyRef = useRef(`${tabId}-${partition}-${reloadKey}`);
+  const prevActiveRef = useRef(isActive);
 
   // When switching tabs or forcing a reload, update initialSrc for the fresh <webview>
   const webviewKey = `${tabId}-${partition}-${reloadKey}`;
@@ -190,14 +205,33 @@ export function WebViewport({
         onFoundInPage(result.activeMatchOrdinal ?? 0, result.matches ?? 0);
       }
     };
-    const handleReady = () => {
-      if (typeof el.setZoomFactor === 'function') {
-        try {
-          el.setZoomFactor(zoomFactor);
-        } catch {
-          // ignore
+    const syncAudible = () => {
+      if (!onAudibleChange) return;
+      try {
+        if (typeof el.isCurrentlyAudible === 'function') {
+          onAudibleChange(tabId, Boolean(el.isCurrentlyAudible()));
         }
+      } catch {
+        // ignore if webview not yet ready
       }
+    };
+    const handleMediaStart = () => {
+      if (onAudibleChange) {
+        onAudibleChange(tabId, true);
+        window.setTimeout(syncAudible, 350);
+      }
+    };
+    const handleMediaPause = () => {
+      window.setTimeout(syncAudible, 150);
+    };
+    const handleReady = () => {
+      try {
+        el.setZoomFactor?.(zoomFactor);
+        el.setAudioMuted?.(Boolean(muted));
+      } catch {
+        // ignore
+      }
+      syncAudible();
     };
 
     el.addEventListener('did-navigate', handleNav);
@@ -205,16 +239,46 @@ export function WebViewport({
     el.addEventListener('page-title-updated', handleTitle);
     el.addEventListener('page-favicon-updated', handleFavicon);
     el.addEventListener('found-in-page', handleFound);
+    el.addEventListener('media-started-playing', handleMediaStart);
+    el.addEventListener('media-paused', handleMediaPause);
     el.addEventListener('dom-ready', handleReady);
+    const audibleTimer = onAudibleChange ? window.setInterval(syncAudible, 2500) : 0;
     return () => {
+      if (audibleTimer) window.clearInterval(audibleTimer);
       el.removeEventListener('did-navigate', handleNav);
       el.removeEventListener('did-navigate-in-page', handleNav);
       el.removeEventListener('page-title-updated', handleTitle);
       el.removeEventListener('page-favicon-updated', handleFavicon);
       el.removeEventListener('found-in-page', handleFound);
+      el.removeEventListener('media-started-playing', handleMediaStart);
+      el.removeEventListener('media-paused', handleMediaPause);
       el.removeEventListener('dom-ready', handleReady);
     };
-  }, [isElectron, tabId, webviewKey, onWebviewUpdate, onFoundInPage, zoomFactor]);
+  }, [isElectron, tabId, webviewKey, onWebviewUpdate, onFoundInPage, onAudibleChange, zoomFactor, muted]);
+
+  // Apply mute state to Electron webview
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!isElectron || !el || typeof el.setAudioMuted !== 'function') return;
+    try {
+      el.setAudioMuted(Boolean(muted));
+    } catch {
+      // ignore if webview not ready
+    }
+  }, [isElectron, muted, webviewKey]);
+
+  // Optional: pause playing <video> elements when switching away from this tab
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = isActive;
+    if (!isElectron || !pauseHiddenVideos || !wasActive || isActive) return;
+    const el = webviewRef.current;
+    if (!el || typeof el.executeJavaScript !== 'function') return;
+    el.executeJavaScript(
+      `document.querySelectorAll('video').forEach((v) => { try { if (!v.paused) v.pause(); } catch {} });`,
+      false
+    ).catch(() => {});
+  }, [isElectron, pauseHiddenVideos, isActive]);
 
   // Apply real zoom factor to Electron webview whenever user adjusts zoom
   useEffect(() => {
@@ -247,6 +311,91 @@ export function WebViewport({
       // ignore if webview not ready
     }
   }, [isElectron, findRequest, isActive, webviewKey, onFoundInPage]);
+
+  // Extract clean plain-text blocks for distraction-free Reader Mode
+  useEffect(() => {
+    if (!isActive || !readerRequestSeq || !onReaderExtracted) return;
+    if (!isElectron) {
+      onReaderExtracted(
+        null,
+        'Reader Mode works inside Peak Desktop (.exe) where pages load natively.'
+      );
+      return;
+    }
+    const el = webviewRef.current;
+    if (!el || typeof el.executeJavaScript !== 'function') {
+      onReaderExtracted(null, 'This page is not ready for Reader Mode yet.');
+      return;
+    }
+    const extractor = `(() => {
+      const root =
+        document.querySelector('article') ||
+        document.querySelector('main') ||
+        document.querySelector('[role="main"]') ||
+        document.body;
+      if (!root) return null;
+      const blocks = [];
+      const seen = new Set();
+      const els = root.querySelectorAll('h2, h3, p, blockquote, li');
+      for (const node of els) {
+        if (node.closest('nav, header, footer, aside, form, [aria-hidden="true"]')) continue;
+        const tag = node.tagName.toLowerCase();
+        const text = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+        if (tag === 'p' && text.length < 30) continue;
+        if (tag === 'li' && text.length < 18) continue;
+        if (seen.has(text)) continue;
+        seen.add(text);
+        blocks.push({ type: tag, text: text.slice(0, 4000) });
+        if (blocks.length >= 250) break;
+      }
+      const words = blocks.reduce((sum, b) => sum + b.text.split(/\s+/).length, 0);
+      if (words < 40) return null;
+      const titleEl = document.querySelector('h1');
+      const metaSite = document.querySelector('meta[property="og:site_name"]');
+      const metaAuthor = document.querySelector('meta[name="author"]');
+      return {
+        title: (titleEl?.innerText || document.title || location.hostname).trim().slice(0, 200),
+        byline: (metaAuthor?.getAttribute('content') || '').trim().slice(0, 120),
+        siteName: (metaSite?.getAttribute('content') || location.hostname.replace(/^www\./, '')).trim().slice(0, 80),
+        url: location.href,
+        wordCount: words,
+        readMinutes: Math.max(1, Math.round(words / 220)),
+        blocks,
+      };
+    })();`;
+    el.executeJavaScript(extractor, false)
+      .then((res) => {
+        if (res && typeof res === 'object') {
+          onReaderExtracted(res as ReaderArticle, null);
+        } else {
+          onReaderExtracted(
+            null,
+            'No main article text was detected on this page.'
+          );
+        }
+      })
+      .catch(() => {
+        onReaderExtracted(null, 'Could not read this page right now.');
+      });
+  }, [isActive, readerRequestSeq, isElectron, onReaderExtracted]);
+
+  // Tabs hidden with display:none can lose mouse/keyboard focus when shown again.
+  // Nudge layout and give the page focus whenever this tab becomes active.
+  useEffect(() => {
+    if (!isElectron || !isActive) return;
+    const el = webviewRef.current as (WebviewLike & { focus?: () => void }) | null;
+    if (!el) return;
+    const t = window.setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+      try {
+        el.focus?.();
+      } catch {
+        // ignore
+      }
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [isElectron, isActive]);
 
   const frameSrc = !isElectron && ytEmbedUrl ? ytEmbedUrl : url;
 

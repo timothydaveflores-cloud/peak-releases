@@ -35,8 +35,14 @@ import {
   ExternalLink,
   AppWindow,
   History as HistoryIcon,
+  RefreshCw,
+  FolderOpen,
+  ChevronDown,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type {
+  BookmarkCategory,
   BookmarkItem,
   BrowserTab,
   EcoSettings,
@@ -63,6 +69,7 @@ interface BrowserChromeProps {
   tabs: BrowserTab[];
   activeTab: BrowserTab;
   bookmarks: BookmarkItem[];
+  pinnedFolders?: BookmarkCategory[];
   shield: ShieldSettings;
   eco: EcoSettings;
   theme: ThemePreferences;
@@ -75,6 +82,7 @@ interface BrowserChromeProps {
   onDuplicateTab?: (id: string) => void;
   onSplitWithTab?: (leftTabId: string, rightTabId: string) => void;
   onToggleTabPin?: (id: string) => void;
+  onToggleTabMute?: (id: string) => void;
   onToggleTabSleep?: (id: string) => void;
   onToggleTabKeepAwake?: (id: string) => void;
   onMoveTabToNewWindow?: (id: string) => void;
@@ -89,6 +97,8 @@ interface BrowserChromeProps {
   zoomFactor?: number;
   onZoomChange?: (next: number) => void;
   onOpenFind?: () => void;
+  onOpenTabSearch?: () => void;
+  onOpenReaderMode?: () => void;
   onNewTab: (url?: string) => void;
   onOpenPage?: (url: string) => void;
   onNavigate: (url: string) => void;
@@ -101,6 +111,8 @@ interface BrowserChromeProps {
   onAddCurrentToBar?: () => void;
   onUpdateBookmark?: (id: string, patch: Partial<BookmarkItem>) => void;
   onDeleteBookmark?: (id: string) => void;
+  onTogglePinnedFolder?: (category: BookmarkCategory) => void;
+  onOpenBookmarkFolder?: (category: BookmarkCategory) => void;
   onToggleBookmarksBar: () => void;
   onToggleShield: () => void;
   onToggleYoutubeSkip: () => void;
@@ -112,6 +124,8 @@ interface BrowserChromeProps {
   onToggleTabLayout: () => void;
   onToggleSimpleMode: () => void;
   onOpenDownloads?: () => void;
+  updateReady?: boolean;
+  onOpenUpdates?: () => void;
   activeDownloadCount?: number;
   onStartTour: () => void;
   splitViewOpen: boolean;
@@ -136,6 +150,7 @@ export function BrowserChrome({
   tabs,
   activeTab,
   bookmarks,
+  pinnedFolders = [],
   shield,
   eco,
   theme,
@@ -148,6 +163,7 @@ export function BrowserChrome({
   onDuplicateTab,
   onSplitWithTab,
   onToggleTabPin,
+  onToggleTabMute,
   onToggleTabSleep,
   onToggleTabKeepAwake,
   onMoveTabToNewWindow,
@@ -162,6 +178,8 @@ export function BrowserChrome({
   zoomFactor = 1,
   onZoomChange,
   onOpenFind,
+  onOpenTabSearch,
+  onOpenReaderMode,
   onNewTab,
   onOpenPage,
   onNavigate,
@@ -174,6 +192,8 @@ export function BrowserChrome({
   onAddCurrentToBar,
   onUpdateBookmark,
   onDeleteBookmark,
+  onTogglePinnedFolder,
+  onOpenBookmarkFolder,
   onToggleBookmarksBar,
   onToggleShield,
   onToggleYoutubeSkip,
@@ -185,6 +205,8 @@ export function BrowserChrome({
   onToggleTabLayout,
   onToggleSimpleMode,
   onOpenDownloads,
+  updateReady = false,
+  onOpenUpdates,
   activeDownloadCount = 0,
   onStartTour,
   splitViewOpen,
@@ -193,12 +215,16 @@ export function BrowserChrome({
 }: BrowserChromeProps) {
   const [addressValue, setAddressValue] = useState(activeTab.url);
   const [addressFocused, setAddressFocused] = useState(false);
+  const [addressDirty, setAddressDirty] = useState(false);
+  const activeUrlRef = useRef(activeTab.url);
+  activeUrlRef.current = activeTab.url;
   const [suggestIdx, setSuggestIdx] = useState(-1);
   const [shieldPopoverOpen, setShieldPopoverOpen] = useState(false);
   const [ecoPopoverOpen, setEcoPopoverOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [barMenu, setBarMenu] = useState<{ x: number; y: number; bookmarkId: string | null } | null>(null);
+  const [openFolderMenu, setOpenFolderMenu] = useState<{ category: BookmarkCategory; x: number; y: number } | null>(null);
   const [renamingBarId, setRenamingBarId] = useState<string | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
@@ -217,18 +243,19 @@ export function BrowserChrome({
     }
   }, [activeTab.url, activeTab.id, addressFocused]);
 
+  // Only focus the address bar when a NEW focus request arrives (Ctrl+L, new tab).
+  // It used to re-run on every page URL change and steal focus from web pages.
   useEffect(() => {
-    if (addressFocusSignal > 0) {
-      const raf = window.requestAnimationFrame(() => {
-        if (activeTab.url === 'peak://newtab') {
-          setAddressValue('');
-        }
-        addressRef.current?.focus();
-        addressRef.current?.select();
-      });
-      return () => window.cancelAnimationFrame(raf);
-    }
-  }, [addressFocusSignal, activeTab.url]);
+    if (addressFocusSignal <= 0) return;
+    const raf = window.requestAnimationFrame(() => {
+      if (activeUrlRef.current === 'peak://newtab') {
+        setAddressValue('');
+      }
+      addressRef.current?.focus();
+      addressRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [addressFocusSignal]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -247,6 +274,15 @@ export function BrowserChrome({
       document.removeEventListener('keydown', onKey);
     };
   }, [menuOpen]);
+
+  useEffect(() => {
+    if (!openFolderMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenFolderMenu(null);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [openFolderMenu]);
 
   useEffect(() => {
     if (!tabMenu) return;
@@ -280,7 +316,7 @@ export function BrowserChrome({
   );
 
   const pinnedBookmarks = useMemo(
-    () => bookmarks.filter((b) => b.pinnedToBar).slice(0, 40),
+    () => bookmarks.filter((b) => b.pinnedToBar),
     [bookmarks]
   );
 
@@ -290,7 +326,7 @@ export function BrowserChrome({
   );
 
   const suggestions = useMemo(() => {
-    if (!addressFocused) return [];
+    if (!addressFocused || !addressDirty) return [];
     const q = addressValue.trim().toLowerCase();
     const internalMatches = INTERNAL_PAGES.filter(
       (p) => !q || p.url.includes(q) || p.title.toLowerCase().includes(q)
@@ -317,7 +353,7 @@ export function BrowserChrome({
     }
 
     return [...internalMatches, ...bmMatches, ...histMatches].slice(0, 10);
-  }, [addressFocused, addressValue, bookmarks, isPrivate, profileId]);
+  }, [addressFocused, addressDirty, addressValue, bookmarks, isPrivate, profileId]);
 
   const isCompact = theme.density === 'compact';
   const sidebarBgSrc =
@@ -464,6 +500,24 @@ export function BrowserChrome({
         <span className="truncate text-xs flex-1">
           {tab.title || getTabDomainLabel(tab.url)}
         </span>
+        {(tab.audible || tab.muted) && onToggleTabMute && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleTabMute(tab.id);
+            }}
+            title={tab.muted ? 'Unmute tab' : 'Mute tab'}
+            aria-label={tab.muted ? `Unmute ${tab.title}` : `Mute ${tab.title}`}
+            className={`p-0.5 rounded shrink-0 cursor-pointer transition-colors ${
+              tab.muted
+                ? 'text-[var(--vesper-warning)] hover:bg-[var(--vesper-border)]/60'
+                : 'text-[var(--vesper-accent)] hover:bg-[var(--vesper-border)]/60'
+            }`}
+          >
+            {tab.muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+          </button>
+        )}
         {tabs.length > 1 && (
           <button
             type="button"
@@ -511,6 +565,17 @@ export function BrowserChrome({
           className="flex items-end flex-1 min-w-0 overflow-x-auto no-scrollbar gap-0.5"
         >
           {tabs.map((t) => renderTabButton(t, false))}
+          {onOpenTabSearch && (
+            <button
+              type="button"
+              onClick={onOpenTabSearch}
+              title="Search open tabs (Ctrl+Shift+A)"
+              aria-label="Search open tabs"
+              className={`${isCompact ? 'h-8 w-8' : 'h-9 w-9'} flex items-center justify-center rounded-t-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] shrink-0 cursor-pointer`}
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNewTab('peak://newtab')}
@@ -630,6 +695,7 @@ export function BrowserChrome({
               value={addressValue}
               onFocus={(e) => {
                 setAddressFocused(true);
+                setAddressDirty(false);
                 closeAllPopovers();
                 if (activeTab.url === 'peak://newtab') {
                   setAddressValue('');
@@ -646,10 +712,14 @@ export function BrowserChrome({
               }}
               onBlur={() => {
                 selectOnMouseUpRef.current = false;
-                setTimeout(() => setAddressFocused(false), 150);
+                setTimeout(() => {
+                  setAddressFocused(false);
+                  setAddressDirty(false);
+                }, 150);
               }}
               onChange={(e) => {
                 setAddressValue(e.target.value);
+                setAddressDirty(true);
                 setSuggestIdx(-1);
               }}
               onKeyDown={(e) => {
@@ -663,7 +733,7 @@ export function BrowserChrome({
               }}
               placeholder="Search Google or enter URL"
               aria-label="Address bar"
-              className={`w-full pl-9 pr-9 ${
+              className={`w-full pl-9 pr-16 ${
                 isCompact ? 'py-1.5 text-xs' : 'py-2 text-[13px]'
               } font-mono rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:bg-[var(--vesper-surface)] focus:outline-none transition-colors`}
             />
@@ -675,6 +745,17 @@ export function BrowserChrome({
                 className="absolute right-9 px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] hover:opacity-85 cursor-pointer"
               >
                 {Math.round(zoomFactor * 100)}%
+              </button>
+            )}
+            {!isInternalUrl(activeTab.url) && onOpenReaderMode && (
+              <button
+                type="button"
+                onClick={onOpenReaderMode}
+                title="Reader Mode (Alt+R)"
+                aria-label="Open Reader Mode"
+                className="absolute right-9 p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-accent)] cursor-pointer"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
               </button>
             )}
             {!isInternalUrl(activeTab.url) && (
@@ -813,6 +894,17 @@ export function BrowserChrome({
           {!isSimple && (
             <>
 
+              {updateReady && onOpenUpdates && (
+                <button
+                  type="button"
+                  onClick={onOpenUpdates}
+                  title="An update is ready to install"
+                  className="flex px-2.5 py-1.5 rounded-[var(--vesper-radius-sm)] text-xs font-semibold items-center gap-1.5 bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] hover:opacity-90 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Update ready
+                </button>
+              )}
               {onOpenDownloads && (
                 <button type="button" onClick={onOpenDownloads} title="Downloads (Ctrl+J)" className="hidden sm:flex px-2 py-1.5 rounded-[var(--vesper-radius-sm)] text-xs font-medium items-center gap-1 text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer">
                   <span>Downloads</span>
@@ -1085,6 +1177,7 @@ export function BrowserChrome({
                     { label: 'Tabs & Sleep', url: 'peak://eco', icon: Leaf },
                     { label: 'Encrypted Vault (E2EE)', url: 'peak://vault', icon: KeyRound },
                     { label: 'History (Ctrl+H)', url: 'peak://history', icon: HistoryIcon },
+                    { label: 'Updates', url: 'peak://updates', icon: RefreshCw },
                     { label: 'Command palette (Ctrl+K)', url: 'peak://command-palette', icon: Search },
                     { label: 'Themes & Wallpapers', url: 'peak://themes', icon: Palette },
                   ].map(({ label, url, icon: Icon }) => (
@@ -1249,8 +1342,48 @@ export function BrowserChrome({
             e.preventDefault();
             setBarMenu({ x: e.clientX, y: e.clientY, bookmarkId: null });
           }}
-          className="flex items-center gap-1 px-3 py-1 bg-[var(--vesper-chrome)] border-b border-[var(--vesper-border)] overflow-x-auto no-scrollbar shrink-0"
+          className="flex items-center gap-1 px-3 py-1 bg-[var(--vesper-chrome)] border-b border-[var(--vesper-border)] overflow-x-auto vesper-scroll shrink-0"
         >
+          {pinnedFolders.map((cat) => {
+            const count = bookmarks.filter((b) => b.category === cat).length;
+            const isOpen = openFolderMenu?.category === cat;
+            return (
+              <button
+                key={`folder-${cat}`}
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setOpenFolderMenu((prev) =>
+                    prev?.category === cat
+                      ? null
+                      : {
+                          category: cat,
+                          x: Math.max(8, Math.min(rect.left, window.innerWidth - 280)),
+                          y: rect.bottom + 4,
+                        }
+                  );
+                }}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  isOpen
+                    ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                    : 'text-[var(--vesper-text)] bg-[var(--vesper-surface)]/60 hover:bg-[var(--vesper-surface)] border border-[var(--vesper-border)]/70'
+                }`}
+              >
+                <FolderOpen className="w-3 h-3 text-[var(--vesper-accent)] shrink-0" />
+                <span>{cat}</span>
+                <span className="text-[10px] font-mono text-[var(--vesper-text-subtle)]">{count}</span>
+                <ChevronDown className="w-3 h-3 text-[var(--vesper-text-subtle)] shrink-0" />
+              </button>
+            );
+          })}
+          {pinnedFolders.length > 0 && pinnedBookmarks.length > 0 && (
+            <span className="mx-0.5 text-[var(--vesper-border-strong)] select-none">|</span>
+          )}
+          {pinnedBookmarks.length === 0 && pinnedFolders.length === 0 && (
+            <span className="text-[11px] text-[var(--vesper-text-subtle)] whitespace-nowrap px-1">
+              Pin sites or folders from Bookmarks to keep them here.
+            </span>
+          )}
           {pinnedBookmarks.map((bm) =>
             renamingBarId === bm.id ? (
               <input
@@ -1397,14 +1530,27 @@ export function BrowserChrome({
                   Tabs · {tabs.length}
                   {sleepingTabCount > 0 ? ` (${sleepingTabCount} asleep)` : ''}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onNewTab('peak://newtab')}
-                  aria-label="New tab"
+                <div className="flex items-center gap-0.5">
+                  {onOpenTabSearch && (
+                    <button
+                      type="button"
+                      onClick={onOpenTabSearch}
+                      title="Search open tabs (Ctrl+Shift+A)"
+                      aria-label="Search open tabs"
+                      className="p-1 rounded text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] cursor-pointer"
+                    >
+                      <Search className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNewTab('peak://newtab')}
+                    aria-label="New tab"
                   className="p-1 rounded text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
               {tabs.map((t) => renderTabButton(t, true))}
             </div>
@@ -1502,6 +1648,100 @@ export function BrowserChrome({
                   </button>
                 )
               )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {openFolderMenu && (() => {
+        const items = bookmarks.filter((b) => b.category === openFolderMenu.category);
+        const closeFolder = () => setOpenFolderMenu(null);
+        return (
+          <div className="fixed inset-0 z-[90]" onMouseDown={closeFolder}>
+            <div
+              role="menu"
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{ left: openFolderMenu.x, top: openFolderMenu.y }}
+              className="fixed w-[272px] max-h-[65dvh] flex flex-col rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-2xl overflow-hidden text-xs"
+            >
+              <div className="px-3 py-2 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2 shrink-0">
+                <span className="font-semibold flex items-center gap-1.5 truncate">
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--vesper-accent)] shrink-0" />
+                  {openFolderMenu.category}
+                </span>
+                <span className="text-[11px] font-mono text-[var(--vesper-text-subtle)] shrink-0">
+                  {items.length}
+                </span>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto vesper-scroll py-1">
+                {items.length === 0 ? (
+                  <p className="px-3 py-4 text-[11px] text-[var(--vesper-text-muted)] text-center">
+                    No bookmarks in this folder yet.
+                  </p>
+                ) : (
+                  items.map((bm) => (
+                    <button
+                      key={bm.id}
+                      type="button"
+                      onClick={() => {
+                        onNewTab(bm.url);
+                        closeFolder();
+                      }}
+                      className="w-full px-3 py-1.5 text-left hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 cursor-pointer"
+                    >
+                      {bm.favicon ? (
+                        <img
+                          src={bm.favicon}
+                          alt=""
+                          className="w-3.5 h-3.5 rounded-[3px] shrink-0 object-contain"
+                          onError={(e) => {
+                            e.currentTarget.style.display = 'none';
+                          }}
+                        />
+                      ) : (
+                        <Bookmark className="w-3 h-3 text-[var(--vesper-text-subtle)] shrink-0" />
+                      )}
+                      <span className="truncate flex-1">{bm.title}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="border-t border-[var(--vesper-border)] py-1 shrink-0 bg-[var(--vesper-canvas)]/60">
+                {items.length > 0 && onOpenBookmarkFolder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenBookmarkFolder(openFolderMenu.category);
+                      closeFolder();
+                    }}
+                    className="w-full px-3 py-1.5 text-left font-medium text-[var(--vesper-accent)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                  >
+                    Open all in tabs ({items.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    openPage('peak://bookmarks');
+                    closeFolder();
+                  }}
+                  className="w-full px-3 py-1.5 text-left text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                >
+                  Manage in Bookmarks
+                </button>
+                {onTogglePinnedFolder && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTogglePinnedFolder(openFolderMenu.category);
+                      closeFolder();
+                    }}
+                    className="w-full px-3 py-1.5 text-left text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-danger)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                  >
+                    Unpin folder from bar
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         );
@@ -1612,6 +1852,29 @@ export function BrowserChrome({
               >
                 <Pin className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
                 {targetTab.pinned ? 'Unpin tab' : 'Pin tab'}
+              </button>
+            )}
+
+            {onToggleTabMute && !isInternalUrl(targetTab.url) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleTabMute(targetTab.id);
+                  setTabMenu(null);
+                }}
+                className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+              >
+                {targetTab.muted ? (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
+                    Unmute tab
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                    Mute tab
+                  </>
+                )}
               </button>
             )}
 

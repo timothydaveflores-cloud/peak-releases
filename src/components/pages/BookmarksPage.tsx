@@ -23,8 +23,10 @@ import {
 
 interface BookmarksPageProps {
   bookmarks: BookmarkItem[];
+  pinnedFolders?: BookmarkCategory[];
   showBookmarksBar: boolean;
   onToggleBookmarksBar: () => void;
+  onTogglePinnedFolder?: (category: BookmarkCategory) => void;
   onReplaceBookmarks: (items: BookmarkItem[]) => void;
   onAddBookmark: (item: Omit<BookmarkItem, 'id' | 'addedAt'>) => void;
   onUpdateBookmark: (id: string, patch: Partial<BookmarkItem>) => void;
@@ -34,8 +36,10 @@ interface BookmarksPageProps {
 
 export function BookmarksPage({
   bookmarks,
+  pinnedFolders = [],
   showBookmarksBar,
   onToggleBookmarksBar,
+  onTogglePinnedFolder,
   onReplaceBookmarks,
   onAddBookmark,
   onUpdateBookmark,
@@ -233,23 +237,48 @@ export function BookmarksPage({
               const count = countsByCategory[cat] ?? 0;
               if (cat !== 'All' && count === 0) return null;
               const active = categoryFilter === cat;
+              const isPinnedFolder = cat !== 'All' && pinnedFolders.includes(cat);
               return (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`w-full px-3 py-2 rounded-[var(--vesper-radius-sm)] flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] font-medium'
-                      : 'text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)]'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 truncate">
-                    <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                    {cat}
-                  </span>
-                  <span className="font-mono tabular-nums text-[11px]">{count}</span>
-                </button>
+                <div key={cat} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`flex-1 min-w-0 px-3 py-2 rounded-[var(--vesper-radius-sm)] flex items-center justify-between text-xs transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] font-medium'
+                        : 'text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                      {cat}
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px]">{count}</span>
+                  </button>
+                  {cat !== 'All' && onTogglePinnedFolder && (
+                    <button
+                      type="button"
+                      onClick={() => onTogglePinnedFolder(cat)}
+                      title={
+                        isPinnedFolder
+                          ? `Unpin "${cat}" folder from bookmarks bar`
+                          : `Pin "${cat}" folder to bookmarks bar`
+                      }
+                      aria-label={
+                        isPinnedFolder
+                          ? `Unpin ${cat} folder from bookmarks bar`
+                          : `Pin ${cat} folder to bookmarks bar`
+                      }
+                      className={`p-1.5 rounded-[var(--vesper-radius-sm)] shrink-0 cursor-pointer ${
+                        isPinnedFolder
+                          ? 'text-[var(--vesper-accent)] bg-[var(--vesper-accent-soft)]'
+                          : 'text-[var(--vesper-text-subtle)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)]'
+                      }`}
+                    >
+                      <Pin className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </nav>

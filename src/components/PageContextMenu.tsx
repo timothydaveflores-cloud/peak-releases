@@ -11,34 +11,65 @@ import {
   Download,
   Search,
   Code2,
+  Bookmark,
+  Printer,
+  FileDown,
+  FileCode2,
+  EyeOff,
+  Image as ImageIcon,
+  PictureInPicture2,
+  Repeat,
+  SpellCheck,
 } from 'lucide-react';
 import type { PageContextMenuPayload } from '../types/browser';
 
 interface PageContextMenuProps {
   menu: PageContextMenuPayload | null;
+  isPageBookmarked?: boolean;
   onClose: () => void;
   onBack: () => void;
   onForward: () => void;
   onReload: () => void;
+  onToggleBookmarkCurrent?: () => void;
   onOpenInNewTab: (url: string) => void;
   onOpenInNewWindow: (url: string) => void;
+  onOpenInPrivateWindow?: (url: string) => void;
   onSearchGoogle: (query: string) => void;
+  onSearchImage?: (url: string) => void;
   onEditAction: (webContentsId: number, action: 'cut' | 'copy' | 'paste' | 'selectAll') => void;
   onDownloadUrl: (webContentsId: number, url: string) => void;
+  onSavePage?: (webContentsId: number) => void;
+  onPrint?: (webContentsId: number) => void;
+  onViewSource?: (webContentsId: number, url: string) => void;
+  onCopyImage?: (webContentsId: number, x: number, y: number) => void;
+  onReplaceMisspelling?: (webContentsId: number, word: string) => void;
+  onAddToDictionary?: (webContentsId: number, word: string) => void;
+  onMediaAction?: (webContentsId: number, action: 'pip' | 'loop', x: number, y: number) => void;
   onInspect: (webContentsId: number, x: number, y: number) => void;
 }
 
 export function PageContextMenu({
   menu,
+  isPageBookmarked = false,
   onClose,
   onBack,
   onForward,
   onReload,
+  onToggleBookmarkCurrent,
   onOpenInNewTab,
   onOpenInNewWindow,
+  onOpenInPrivateWindow,
   onSearchGoogle,
+  onSearchImage,
   onEditAction,
   onDownloadUrl,
+  onSavePage,
+  onPrint,
+  onViewSource,
+  onCopyImage,
+  onReplaceMisspelling,
+  onAddToDictionary,
+  onMediaAction,
   onInspect,
 }: PageContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -61,10 +92,16 @@ export function PageContextMenu({
 
   if (!menu) return null;
 
-  const left = Math.max(8, Math.min(menu.x, (typeof window !== 'undefined' ? window.innerWidth : 1200) - 270));
-  const top = Math.max(8, Math.min(menu.y, (typeof window !== 'undefined' ? window.innerHeight : 800) - 360));
-  const hasImage = Boolean(menu.srcURL) && (menu.mediaType === 'image' || !menu.linkURL);
+  const winW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+  const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const left = Math.max(8, Math.min(menu.x, winW - 278));
+  const top = Math.max(8, Math.min(menu.y, winH - 460));
+  const hasImage = Boolean(menu.srcURL) && menu.mediaType === 'image';
+  const hasVideo = menu.mediaType === 'video';
   const selected = menu.selectionText.trim();
+  const linkText = (menu.linkText || '').trim();
+  const misspelled = (menu.misspelledWord || '').trim();
+  const suggestions = menu.dictionarySuggestions ?? [];
 
   const copyText = async (text: string) => {
     try {
@@ -79,8 +116,47 @@ export function PageContextMenu({
       ref={ref}
       role="menu"
       style={{ left, top }}
-      className="fixed z-50 w-[262px] rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl py-1.5 text-xs"
+      className="fixed z-50 w-[268px] max-h-[calc(100dvh-16px)] overflow-y-auto vesper-scroll rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl py-1.5 text-xs"
     >
+      {/* Spelling Suggestions */}
+      {misspelled && (
+        <div className="py-0.5 border-b border-[var(--vesper-border)]">
+          {suggestions.length > 0 ? (
+            suggestions.map((word) => (
+              <button
+                key={word}
+                type="button"
+                onClick={() => {
+                  onReplaceMisspelling?.(menu.webContentsId, word);
+                  onClose();
+                }}
+                className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left font-medium cursor-pointer"
+              >
+                <SpellCheck className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
+                {word}
+              </button>
+            ))
+          ) : (
+            <p className="px-3 py-1.5 text-[11px] text-[var(--vesper-text-subtle)]">
+              No spelling suggestions for &ldquo;{misspelled}&rdquo;
+            </p>
+          )}
+          {onAddToDictionary && (
+            <button
+              type="button"
+              onClick={() => {
+                onAddToDictionary(menu.webContentsId, misspelled);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-muted)] text-left cursor-pointer"
+            >
+              Add &ldquo;{misspelled}&rdquo; to dictionary
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Link Actions */}
       {menu.linkURL && (
         <div className="py-0.5 border-b border-[var(--vesper-border)]">
           <button
@@ -105,6 +181,19 @@ export function PageContextMenu({
             <ExternalLink className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
             Open link in new window
           </button>
+          {onOpenInPrivateWindow && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenInPrivateWindow(menu.linkURL);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <EyeOff className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Open link in private window
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -116,6 +205,19 @@ export function PageContextMenu({
             <Copy className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
             Copy link address
           </button>
+          {linkText && (
+            <button
+              type="button"
+              onClick={() => {
+                void copyText(linkText);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Copy className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Copy link text
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -130,6 +232,7 @@ export function PageContextMenu({
         </div>
       )}
 
+      {/* Image Actions */}
       {hasImage && (
         <div className="py-0.5 border-b border-[var(--vesper-border)]">
           <button
@@ -143,6 +246,19 @@ export function PageContextMenu({
             <ExternalLink className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
             Open image in new tab
           </button>
+          {onCopyImage && (
+            <button
+              type="button"
+              onClick={() => {
+                onCopyImage(menu.webContentsId, menu.x, menu.y);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <ImageIcon className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Copy image
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -154,6 +270,19 @@ export function PageContextMenu({
             <Copy className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
             Copy image address
           </button>
+          {onSearchImage && (
+            <button
+              type="button"
+              onClick={() => {
+                onSearchImage(menu.srcURL);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Search className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Search image with Google
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -168,6 +297,52 @@ export function PageContextMenu({
         </div>
       )}
 
+      {/* Video Actions */}
+      {hasVideo && (
+        <div className="py-0.5 border-b border-[var(--vesper-border)]">
+          {onMediaAction && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onMediaAction(menu.webContentsId, 'pip', menu.x, menu.y);
+                  onClose();
+                }}
+                className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+              >
+                <PictureInPicture2 className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                Picture-in-Picture
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onMediaAction(menu.webContentsId, 'loop', menu.x, menu.y);
+                  onClose();
+                }}
+                className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Repeat className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                Toggle loop
+              </button>
+            </>
+          )}
+          {menu.srcURL && (
+            <button
+              type="button"
+              onClick={() => {
+                onDownloadUrl(menu.webContentsId, menu.srcURL);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Save video as
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Editing & Selection */}
       {(menu.isEditable || selected) && (
         <div className="py-0.5 border-b border-[var(--vesper-border)]">
           {menu.isEditable && (
@@ -241,6 +416,7 @@ export function PageContextMenu({
         </div>
       )}
 
+      {/* Navigation */}
       <div className="py-0.5 border-b border-[var(--vesper-border)]">
         <button
           type="button"
@@ -279,7 +455,64 @@ export function PageContextMenu({
         </button>
       </div>
 
+      {/* Page Actions */}
+      <div className="py-0.5 border-b border-[var(--vesper-border)]">
+        {onToggleBookmarkCurrent && (
+          <button
+            type="button"
+            onClick={() => {
+              onToggleBookmarkCurrent();
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+          >
+            <Bookmark className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+            {isPageBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+          </button>
+        )}
+        {onSavePage && (
+          <button
+            type="button"
+            onClick={() => {
+              onSavePage(menu.webContentsId);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+          >
+            <FileDown className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+            Save page as…
+          </button>
+        )}
+        {onPrint && (
+          <button
+            type="button"
+            onClick={() => {
+              onPrint(menu.webContentsId);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+            Print…
+          </button>
+        )}
+      </div>
+
+      {/* Developer Tools */}
       <div className="py-0.5">
+        {onViewSource && menu.pageURL && (
+          <button
+            type="button"
+            onClick={() => {
+              onViewSource(menu.webContentsId, menu.pageURL!);
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+          >
+            <FileCode2 className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+            View page source
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {

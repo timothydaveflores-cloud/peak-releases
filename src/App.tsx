@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   PageContextMenuPayload,
+  UpdateStatus,
+  BookmarkCategory,
   BookmarkItem,
   BrowserTab,
   CustomFilterRule,
@@ -50,10 +52,13 @@ import { PermissionPrompt } from './components/PermissionPrompt';
 import { DownloadsBar } from './components/DownloadsBar';
 import { DownloadsPage } from './components/pages/DownloadsPage';
 import { HistoryPage } from './components/pages/HistoryPage';
+import { UpdatesPage } from './components/pages/UpdatesPage';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { recordNavigation, getHistory } from './utils/history';
 import { PageContextMenu } from './components/PageContextMenu';
 import { FindInPageBar } from './components/FindInPageBar';
+import { TabSearchModal } from './components/TabSearchModal';
+import { ReaderModeOverlay, type ReaderArticle } from './components/ReaderModeOverlay';
 
 const PROFILES_STORAGE_KEY = 'peak_profiles_v1';
 const LEGACY_PROFILES_KEY = 'vesper_profiles_v2';
@@ -64,6 +69,20 @@ const PROFILE_STORAGE_KEYS: Record<ProfileId, string> = {
 const ACTIVE_PROFILE_KEY = 'peak_active_profile_v1';
 const VAULT_STORAGE_KEY = 'vesper_vault_envelope_v1';
 const VAULT_AUTOLOCK_KEY = 'peak_vault_autolock_min_v1';
+const SITE_ZOOM_KEY = 'peak_site_zoom_v1';
+
+function loadSiteZoomMap(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SITE_ZOOM_KEY) || '{}') as Record<string, unknown>;
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'number' && v >= 0.5 && v <= 2.5) out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 interface LaunchOptions {
   profile: ProfileId | null;
@@ -97,6 +116,7 @@ function mergeSharedProfilePrefs(target: ProfileState, incoming: ProfileState): 
   return {
     ...target,
     bookmarks: incoming.bookmarks,
+    pinnedFolders: incoming.pinnedFolders,
     socials: incoming.socials,
     socialNotes: incoming.socialNotes,
     shield: incoming.shield,
@@ -117,14 +137,17 @@ function hydrateProfile(raw: ProfileState | undefined, id: ProfileId): ProfileSt
   }));
   const rawShield = (raw.shield ?? {}) as Partial<ProfileState['shield']>;
   const defaults = createDefaultShield();
-  const cleanTabs = normalizedTabs.map((t) =>
-    t.url === 'peak://vpn' || t.url === 'peak://lab'
-      ? { ...t, url: 'peak://newtab', title: 'New Tab' }
-      : t
-  );
+  const cleanTabs = normalizedTabs.map((t) => {
+    const cleaned =
+      t.url === 'peak://vpn' || t.url === 'peak://lab'
+        ? { ...t, url: 'peak://newtab', title: 'New Tab' }
+        : t;
+    return { ...cleaned, audible: false };
+  });
   return {
     ...raw,
     tabs: cleanTabs,
+    pinnedFolders: Array.isArray(raw.pinnedFolders) ? raw.pinnedFolders : [],
     shield: {
       enabled: typeof rawShield.enabled === 'boolean' ? rawShield.enabled : defaults.enabled,
       youtubeSkipEnabled:
@@ -233,6 +256,7 @@ function canSleepTab(
 ): boolean {
   if (tab.id === activeTabId) return false;
   if (tab.keepAwake) return false;
+  if (tab.audible) return false;
   if (isInternalUrl(tab.url)) return false;
   if (eco.keepPinnedAwake && tab.pinned) return false;
   const domain = extractDomain(tab.url).toLowerCase();
@@ -337,7 +361,14 @@ export default function App() {
   const [desktopBlockedCounts, setDesktopBlockedCounts] = useState<Record<string, number>>({});
   const [permissionQueue, setPermissionQueue] = useState<PendingPermissionRequest[]>([]);
   const [closedTabs, setClosedTabs] = useState<BrowserTab[]>([]);
+  const [siteZoomMap, setSiteZoomMap] = useState<Record<string, number>>(loadSiteZoomMap);
   const [zoomFactor, setZoomFactor] = useState<number>(1);
+  const [tabSearchOpen, setTabSearchOpen] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [readerLoading, setReaderLoading] = useState(false);
+  const [readerError, setReaderError] = useState<string | null>(null);
+  const [readerArticle, setReaderArticle] = useState<ReaderArticle | null>(null);
+  const [readerRequestSeq, setReaderRequestSeq] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findSeq, setFindSeq] = useState(0);
@@ -350,6 +381,15 @@ export default function App() {
   const [downloadsVisible, setDownloadsVisible] = useState(false);
   const [pageContextMenu, setPageContextMenu] = useState<PageContextMenuPayload | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+
+  useEffect(() => {
+    const bridge = window.peakDesktop;
+    if (!bridge?.getUpdateStatus) return;
+    void bridge.getUpdateStatus().then((s) => s && setUpdateStatus(s)).catch(() => {});
+    const off = bridge.onUpdateStatus?.((s) => setUpdateStatus(s));
+    return () => off?.();
+  }, []);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -568,6 +608,57 @@ export default function App() {
   const currentActiveTabId = isPrivate ? activePrivateTabId : activeProfile.activeTabId;
   const activeTab =
     currentTabs.find((t) => t.id === currentActiveTabId) ?? currentTabs[0] ?? createNewTab();
+  const activeDomainKey = isInternalUrl(activeTab.url)
+    ? ''
+    : extractDomain(activeTab.url).toLowerCase();
+
+  // Apply saved per-site zoom whenever switching tabs or navigating domains
+  useEffect(() => {
+    const target = activeDomainKey ? siteZoomMap[activeDomainKey] ?? 1 : 1;
+    setZoomFactor(target);
+  }, [activeDomainKey, siteZoomMap]);
+
+  const applySiteZoom = useCallback(
+    (nextOrUpdater: number | ((curr: number) => number)) => {
+      setZoomFactor((curr) => {
+        const rawNext = typeof nextOrUpdater === 'function' ? nextOrUpdater(curr) : nextOrUpdater;
+        const clamped = Math.min(2.5, Math.max(0.5, Number(rawNext.toFixed(2))));
+        if (activeDomainKey) {
+          setSiteZoomMap((prev) => {
+            const copy = { ...prev };
+            if (Math.abs(clamped - 1) < 0.01) delete copy[activeDomainKey];
+            else copy[activeDomainKey] = clamped;
+            try {
+              localStorage.setItem(SITE_ZOOM_KEY, JSON.stringify(copy));
+            } catch {
+              // ignore storage errors
+            }
+            return copy;
+          });
+        }
+        return clamped;
+      });
+    },
+    [activeDomainKey]
+  );
+
+  const handleOpenReaderMode = useCallback(() => {
+    if (isInternalUrl(activeTab.url)) return;
+    setReaderOpen(true);
+    setReaderLoading(true);
+    setReaderError(null);
+    setReaderArticle(null);
+    setReaderRequestSeq((n) => n + 1);
+  }, [activeTab.url]);
+
+  const handleReaderExtracted = useCallback(
+    (article: ReaderArticle | null, error: string | null) => {
+      setReaderLoading(false);
+      setReaderArticle(article);
+      setReaderError(error);
+    },
+    []
+  );
 
   // Inverter-style idle tab sleep scheduler
   useEffect(() => {
@@ -892,7 +983,7 @@ export default function App() {
         tabs.map((t) => {
           if (!idSet.has(t.id) || isInternalUrl(t.url)) return t;
           if (action === 'sleep') {
-            if (t.id === activeId || t.keepAwake) return t;
+            if (t.id === activeId || t.keepAwake || t.audible) return t;
             return { ...t, sleeping: true, sleptAt: now };
           }
           if (action === 'wake') {
@@ -1056,6 +1147,40 @@ export default function App() {
       else updateCurrentProfile((p) => ({ ...p, tabs: toggle(p.tabs) }));
     },
     [isPrivate, updateCurrentProfile]
+  );
+
+  const handleToggleTabMute = useCallback(
+    (tabId: string) => {
+      const toggle = (tabs: BrowserTab[]) =>
+        tabs.map((t) => (t.id === tabId ? { ...t, muted: !t.muted } : t));
+      if (isPrivate) setPrivateTabs(toggle);
+      else updateCurrentProfile((p) => ({ ...p, tabs: toggle(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleWebviewAudible = useCallback(
+    (tabId: string, audible: boolean) => {
+      const update = (tabs: BrowserTab[]) => {
+        let changed = false;
+        const next = tabs.map((t) => {
+          if (t.id !== tabId || Boolean(t.audible) === audible) return t;
+          changed = true;
+          return { ...t, audible };
+        });
+        return changed ? next : tabs;
+      };
+      if (isPrivate) setPrivateTabs(update);
+      else {
+        setProfiles((prev) => {
+          const prof = prev[profileId];
+          const nextTabs = update(prof.tabs);
+          if (nextTabs === prof.tabs) return prev;
+          return { ...prev, [profileId]: { ...prof, tabs: nextTabs } };
+        });
+      }
+    },
+    [isPrivate, profileId]
   );
 
   const handleNavigate = useCallback(
@@ -1326,6 +1451,11 @@ export default function App() {
         handleForward();
         return;
       }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleOpenReaderMode();
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -1348,6 +1478,9 @@ export default function App() {
       } else if (key === 'f' && !e.shiftKey) {
         e.preventDefault();
         setFindOpen(true);
+      } else if (key === 'a' && e.shiftKey) {
+        e.preventDefault();
+        setTabSearchOpen((v) => !v);
       } else if (key === 't' && e.shiftKey) {
         e.preventDefault();
         handleReopenClosedTab();
@@ -1379,13 +1512,13 @@ export default function App() {
         }));
       } else if (e.key === '=' || e.key === '+') {
         e.preventDefault();
-        setZoomFactor((z) => Math.min(2.5, Number((z + 0.1).toFixed(2))));
+        applySiteZoom((z) => z + 0.1);
       } else if (e.key === '-') {
         e.preventDefault();
-        setZoomFactor((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))));
+        applySiteZoom((z) => z - 0.1);
       } else if (e.key === '0') {
         e.preventDefault();
-        setZoomFactor(1);
+        applySiteZoom(1);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1397,6 +1530,8 @@ export default function App() {
     handleNewWindow,
     handleNewPrivateWindow,
     handleTogglePrivate,
+    handleOpenReaderMode,
+    applySiteZoom,
     updateCurrentProfile,
     currentTabs.length,
     activeTab.id,
@@ -1470,6 +1605,23 @@ export default function App() {
       ...p,
       bookmarks: p.bookmarks.filter((b) => b.id !== id),
     }));
+  };
+
+  const handleTogglePinnedFolder = (category: BookmarkCategory) => {
+    updateCurrentProfile((p) => {
+      const existing = p.pinnedFolders ?? [];
+      const next = existing.includes(category)
+        ? existing.filter((c) => c !== category)
+        : [...existing, category];
+      return { ...p, pinnedFolders: next };
+    });
+  };
+
+  const handleOpenBookmarkFolder = (category: BookmarkCategory) => {
+    const urls = activeProfile.bookmarks
+      .filter((b) => b.category === category)
+      .map((b) => b.url);
+    urls.forEach((u) => handleNewTab(u));
   };
 
   // Shield handlers
@@ -1794,10 +1946,12 @@ export default function App() {
         page = (
           <BookmarksPage
             bookmarks={activeProfile.bookmarks}
+            pinnedFolders={activeProfile.pinnedFolders ?? []}
             showBookmarksBar={activeProfile.theme.showBookmarksBar}
             onToggleBookmarksBar={() =>
               handleUpdateTheme({ showBookmarksBar: !activeProfile.theme.showBookmarksBar })
             }
+            onTogglePinnedFolder={handleTogglePinnedFolder}
             onReplaceBookmarks={(items) =>
               updateCurrentProfile((p) => ({ ...p, bookmarks: items }))
             }
@@ -1864,6 +2018,9 @@ export default function App() {
           />
         );
         break;
+      case 'peak://updates':
+        page = <UpdatesPage status={updateStatus} onStatus={setUpdateStatus} />;
+        break;
       case 'peak://history':
         page = <HistoryPage profileId={profileId} onOpenInTab={(u) => handleNewTab(u)} />;
         break;
@@ -1911,6 +2068,7 @@ export default function App() {
             onImportBackup={handleImportProfileBackup}
             onResetWorkspace={handleResetWorkspace}
             onOpenGuide={() => handleNavigate('peak://guide')}
+            onOpenUpdates={() => handleOpenInternalPage('peak://updates')}
           />
         );
         break;
@@ -1959,7 +2117,11 @@ export default function App() {
       .slice(0, 5)
       .map((t) => t.id);
     return webTabs.filter(
-      (t) => t.id === activeTab.id || Boolean(t.keepAwake) || warmIds.includes(t.id)
+      (t) =>
+        t.id === activeTab.id ||
+        Boolean(t.keepAwake) ||
+        Boolean(t.audible) ||
+        warmIds.includes(t.id)
     );
   }, [currentTabs, activeTab.id]);
 
@@ -1982,6 +2144,11 @@ export default function App() {
               isBookmarked={isTabActive ? isCurrentBookmarked : false}
               zoomFactor={zoomFactor}
               isActive={isTabActive}
+              muted={Boolean(tab.muted)}
+              pauseHiddenVideos={Boolean(activeProfile.eco.pauseHiddenVideos)}
+              onAudibleChange={handleWebviewAudible}
+              readerRequestSeq={isTabActive ? readerRequestSeq : 0}
+              onReaderExtracted={isTabActive ? handleReaderExtracted : undefined}
               findRequest={isTabActive ? findRequest : null}
               onFoundInPage={isTabActive ? handleFoundInPage : undefined}
               onToggleBookmark={handleToggleBookmarkCurrent}
@@ -2000,6 +2167,7 @@ export default function App() {
       tabs={currentTabs}
       activeTab={activeTab}
       bookmarks={activeProfile.bookmarks}
+      pinnedFolders={activeProfile.pinnedFolders ?? []}
       shield={activeProfile.shield}
       eco={activeProfile.eco}
       theme={activeProfile.theme}
@@ -2012,6 +2180,7 @@ export default function App() {
       onDuplicateTab={handleDuplicateTab}
       onSplitWithTab={handleSplitWithTab}
       onToggleTabPin={handleToggleTabPin}
+      onToggleTabMute={handleToggleTabMute}
       onToggleTabSleep={handleToggleTabSleep}
       onToggleTabKeepAwake={handleToggleTabKeepAwake}
       onMoveTabToNewWindow={handleMoveTabToNewWindow}
@@ -2024,8 +2193,10 @@ export default function App() {
       closedTabCount={closedTabs.length}
       onReopenClosedTab={handleReopenClosedTab}
       zoomFactor={zoomFactor}
-      onZoomChange={setZoomFactor}
+      onZoomChange={(next) => applySiteZoom(next)}
       onOpenFind={() => setFindOpen(true)}
+      onOpenTabSearch={() => setTabSearchOpen(true)}
+      onOpenReaderMode={handleOpenReaderMode}
       onNewTab={handleNewTab}
       onOpenPage={handleOpenInternalPage}
       onNavigate={(u) => handleNavigate(u)}
@@ -2038,6 +2209,8 @@ export default function App() {
       onAddCurrentToBar={handleAddCurrentToBar}
       onUpdateBookmark={handleUpdateBookmark}
       onDeleteBookmark={handleDeleteBookmark}
+      onTogglePinnedFolder={handleTogglePinnedFolder}
+      onOpenBookmarkFolder={handleOpenBookmarkFolder}
       onToggleBookmarksBar={() =>
         handleUpdateTheme({ showBookmarksBar: !activeProfile.theme.showBookmarksBar })
       }
@@ -2061,6 +2234,8 @@ export default function App() {
         setTourOpen(true);
       }}
       onOpenDownloads={() => handleOpenInternalPage('peak://downloads')}
+      updateReady={updateStatus?.state === 'ready'}
+      onOpenUpdates={() => handleOpenInternalPage('peak://updates')}
       activeDownloadCount={downloads.filter((d) => d.state === 'progressing').length}
       splitViewOpen={splitViewOpen}
       onToggleSplitView={() => setSplitViewOpen((v) => !v)}
@@ -2165,17 +2340,46 @@ export default function App() {
       />
       <PageContextMenu
         menu={pageContextMenu}
+        isPageBookmarked={isCurrentBookmarked}
         onClose={() => setPageContextMenu(null)}
         onBack={handleBack}
         onForward={handleForward}
         onReload={() => setReloadKey((k) => k + 1)}
+        onToggleBookmarkCurrent={handleToggleBookmarkCurrent}
         onOpenInNewTab={(u) => handleNewTab(u)}
         onOpenInNewWindow={(u) => window.peakDesktop?.openNewWindow ? void window.peakDesktop.openNewWindow({ profile: profileId, isPrivate, initialUrl: u, detached: true }) : handleNewTab(u)}
+        onOpenInPrivateWindow={(u) => window.peakDesktop?.openNewWindow ? void window.peakDesktop.openNewWindow({ isPrivate: true, initialUrl: u, detached: true }) : handleNewTab(u)}
         onSearchGoogle={(q) => handleNewTab(`https://www.google.com/search?q=${encodeURIComponent(q)}`)}
+        onSearchImage={(u) => handleNewTab(`https://lens.google.com/uploadbyurl?url=${encodeURIComponent(u)}`)}
         onEditAction={(wcId, action) => window.peakDesktop?.contextEditAction?.(wcId, action)}
         onDownloadUrl={(wcId, u) => window.peakDesktop?.contextDownloadUrl?.(wcId, u)}
+        onSavePage={(wcId) => window.peakDesktop?.contextSavePage?.(wcId)}
+        onPrint={(wcId) => window.peakDesktop?.contextPrint?.(wcId)}
+        onViewSource={(wcId, u) => window.peakDesktop?.contextViewSource?.(wcId, u)}
+        onCopyImage={(wcId, x, y) => window.peakDesktop?.contextCopyImage?.(wcId, x, y)}
+        onReplaceMisspelling={(wcId, word) => window.peakDesktop?.contextReplaceMisspelling?.(wcId, word)}
+        onAddToDictionary={(wcId, word) => window.peakDesktop?.contextAddToDictionary?.(wcId, word)}
+        onMediaAction={(wcId, action, x, y) => window.peakDesktop?.contextMediaAction?.(wcId, action, x, y)}
         onInspect={(wcId, x, y) => window.peakDesktop?.contextInspect?.(wcId, x, y)}
       />
+      <TabSearchModal
+        open={tabSearchOpen}
+        tabs={currentTabs}
+        activeTabId={activeTab.id}
+        onSelectTab={handleSelectTab}
+        onCloseTab={handleCloseTab}
+        onToggleTabMute={handleToggleTabMute}
+        onClose={() => setTabSearchOpen(false)}
+      />
+
+      <ReaderModeOverlay
+        open={readerOpen}
+        loading={readerLoading}
+        error={readerError}
+        article={readerArticle}
+        onClose={() => setReaderOpen(false)}
+      />
+
       <OfflineIndicator />
     </BrowserChrome>
   );

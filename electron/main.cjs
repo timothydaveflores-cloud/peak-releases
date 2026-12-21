@@ -7,6 +7,23 @@ const path = require('path');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
 
+function gpuSettingsPath() {
+  return path.join(app.getPath('userData'), 'peak-gpu-settings.json');
+}
+function loadGpuSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(gpuSettingsPath(), 'utf8'));
+    return { highPerformanceGpu: Boolean(s && s.highPerformanceGpu) };
+  } catch {
+    return { highPerformanceGpu: false };
+  }
+}
+const initialGpuSettings = loadGpuSettings();
+let currentHighPerformanceGpu = initialGpuSettings.highPerformanceGpu;
+if (initialGpuSettings.highPerformanceGpu) {
+  app.commandLine.appendSwitch('force_high_performance_gpu');
+}
+
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47832;
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -268,12 +285,6 @@ const YOUTUBE_AD_SKIPPER_JS = `
     try {
       const player = document.querySelector('#movie_player');
       const video = document.querySelector('video.html5-main-video');
-      const skipBtn = document.querySelector(
-        '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, .ytp-skip-ad button, button[id^="skip-button"], button[aria-label*="Skip" i]'
-      );
-      if (skipBtn && skipBtn.offsetParent !== null) {
-        skipBtn.click();
-      }
       const adShowing = Boolean(
         player &&
           (player.classList.contains('ad-showing') ||
@@ -282,6 +293,17 @@ const YOUTUBE_AD_SKIPPER_JS = `
               '.ytp-ad-player-overlay-layout, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-persistent-progress-bar-container'
             ))
       );
+
+      // Only click the ad "Skip" button while an ad is really showing, and only inside the player.
+      // (A broad selector used to hit YouTube's "Skip navigation" link and steal focus from the search box.)
+      if (adShowing && player) {
+        const skipBtn = player.querySelector(
+          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, .ytp-skip-ad button, button[id^="skip-button"]'
+        );
+        if (skipBtn && skipBtn.offsetParent !== null) {
+          skipBtn.click();
+        }
+      }
 
       if (adShowing && video) {
         const now = Date.now();
@@ -1301,6 +1323,135 @@ ipcMain.on('peak:context-inspect', (_event, raw) => {
   wc.inspectElement(Number(raw.x) || 0, Number(raw.y) || 0);
 });
 
+ipcMain.on('peak:context-save-page', async (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  const ownerWin = getOwnerWindow(wc);
+  const rawTitle = (wc.getTitle() || 'page').replace(/[<>:"/\\|?*]/g, '_').trim().slice(0, 80) || 'page';
+  const saveOpts = {
+    defaultPath: path.join(app.getPath('downloads'), rawTitle + '.html'),
+    filters: [
+      { name: 'Webpage, Complete', extensions: ['html', 'htm'] },
+      { name: 'All Files', extensions: ['*'] },
+    ],
+  };
+  const result = ownerWin
+    ? await dialog.showSaveDialog(ownerWin, saveOpts)
+    : await dialog.showSaveDialog(saveOpts);
+  if (!result.canceled && result.filePath) {
+    try {
+      await wc.savePage(result.filePath, 'HTMLComplete');
+    } catch {
+      // ignore save errors
+    }
+  }
+});
+
+ipcMain.on('peak:context-print', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  wc.print({});
+});
+
+ipcMain.on('peak:context-view-source', (_event, raw) => {
+  if (!raw || typeof raw !== 'object' || typeof raw.url !== 'string') return;
+  let parsed;
+  try {
+    parsed = new URL(raw.url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+  } catch {
+    return;
+  }
+  const sourceWin = new BrowserWindow({
+    width: 1000,
+    height: 740,
+    title: 'Source — ' + parsed.hostname,
+    autoHideMenuBar: true,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  void sourceWin.loadURL('view-source:' + parsed.toString());
+});
+
+ipcMain.on('peak:context-copy-image', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  wc.copyImageAt(Number(raw.x) || 0, Number(raw.y) || 0);
+});
+
+ipcMain.on('peak:context-replace-misspelling', (_event, raw) => {
+  if (!raw || typeof raw !== 'object' || typeof raw.word !== 'string') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  wc.replaceMisspelling(raw.word.slice(0, 80));
+});
+
+ipcMain.on('peak:context-add-dictionary', (_event, raw) => {
+  if (!raw || typeof raw !== 'object' || typeof raw.word !== 'string') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  const word = raw.word.trim().slice(0, 80);
+  if (word && wc.session && typeof wc.session.addWordToSpellCheckerDictionary === 'function') {
+    wc.session.addWordToSpellCheckerDictionary(word);
+  }
+});
+
+ipcMain.on('peak:context-media-action', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  if (raw.action !== 'pip' && raw.action !== 'loop') return;
+  const x = Number(raw.x) || 0;
+  const y = Number(raw.y) || 0;
+  const action = raw.action;
+  const script = `(() => {
+    const el = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
+    const video = (el && el.tagName === 'VIDEO' ? el : (el && el.closest ? el.closest('video') : null)) || document.querySelector('video');
+    if (!video) return false;
+    if (${JSON.stringify(action)} === 'loop') {
+      video.loop = !video.loop;
+      return true;
+    }
+    if (document.pictureInPictureElement === video) {
+      document.exitPictureInPicture().catch(() => {});
+    } else if (typeof video.requestPictureInPicture === 'function') {
+      video.requestPictureInPicture().catch(() => {});
+    }
+    return true;
+  })();`;
+  wc.executeJavaScript(script, true).catch(() => {});
+});
+
+ipcMain.handle('peak:get-gpu-settings', () => ({
+  highPerformanceGpu: currentHighPerformanceGpu,
+  activeAtLaunch: initialGpuSettings.highPerformanceGpu,
+  restartRequired: currentHighPerformanceGpu !== initialGpuSettings.highPerformanceGpu,
+}));
+
+ipcMain.handle('peak:set-gpu-settings', (_event, enabled) => {
+  currentHighPerformanceGpu = Boolean(enabled);
+  try {
+    fs.writeFileSync(
+      gpuSettingsPath(),
+      JSON.stringify({ highPerformanceGpu: currentHighPerformanceGpu }),
+      'utf8'
+    );
+  } catch {
+    // ignore write error
+  }
+  return {
+    highPerformanceGpu: currentHighPerformanceGpu,
+    activeAtLaunch: initialGpuSettings.highPerformanceGpu,
+    restartRequired: currentHighPerformanceGpu !== initialGpuSettings.highPerformanceGpu,
+  };
+});
+
 ipcMain.on('peak:open-download', (_event, downloadId) => {
   if (typeof downloadId !== 'string') return;
   const entry = downloadRegistry.get(downloadId);
@@ -1545,6 +1696,14 @@ app.on('web-contents-created', (_event, contents) => {
       if (input && (input.type === 'mouseDown' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchStart')) {
         st.lastGestureAt = Date.now();
       }
+      // Make sure clicking a page gives it keyboard focus (fixes "can click but cannot type")
+      if (input && input.type === 'mouseDown') {
+        try {
+          if (!contents.isFocused()) contents.focus();
+        } catch {
+          // ignore
+        }
+      }
     });
   } catch {
     // older Electron: popup guard falls back to rate limit only
@@ -1574,6 +1733,22 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('did-finish-load', injectShield);
 
   contents.on('before-input-event', (event, input) => {
+  // Browser shortcuts must work even while a web page has keyboard focus:
+  // forward them to the Peak window instead of letting the page swallow them.
+  if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt) {
+    const k = String(input.key || '').toLowerCase();
+    const forward = input.shift
+      ? ['n', 't', 'b', 'a'].includes(k)
+      : ['t', 'w', 'l', 'n', 'r', 'f', '+', '-', '=', '0'].includes(k);
+    if (forward) {
+      event.preventDefault();
+      const shortcutWin = getOwnerWindow(contents);
+      if (shortcutWin && !shortcutWin.isDestroyed()) {
+        shortcutWin.webContents.send('peak:shortcut', { key: String(input.key), shift: Boolean(input.shift) });
+      }
+      return;
+    }
+  }
   // Ctrl+Shift+K opens the command palette even while a web page has focus
   // (plain Ctrl+K is left alone because many sites use it)
   if (input.type === 'keyDown' && (input.control || input.meta) && input.shift && !input.alt && input.key.toLowerCase() === 'k') {
@@ -1610,10 +1785,16 @@ app.on('web-contents-created', (_event, contents) => {
       webContentsId: contents.id,
       x: Number(params.x) || 0,
       y: Number(params.y) || 0,
+      pageURL: safeUrl(params.pageURL || contents.getURL()),
       linkURL: safeUrl(params.linkURL),
+      linkText: typeof params.linkText === 'string' ? params.linkText.slice(0, 300) : '',
       srcURL: safeUrl(params.srcURL),
       mediaType: params.mediaType || 'none',
       selectionText: typeof params.selectionText === 'string' ? params.selectionText.slice(0, 200) : '',
+      misspelledWord: typeof params.misspelledWord === 'string' ? params.misspelledWord.slice(0, 80) : '',
+      dictionarySuggestions: Array.isArray(params.dictionarySuggestions)
+        ? params.dictionarySuggestions.filter((s) => typeof s === 'string').slice(0, 5)
+        : [],
       isEditable: Boolean(params.isEditable),
       editFlags: {
         canCut: Boolean(params.editFlags && params.editFlags.canCut),
@@ -1648,7 +1829,27 @@ if (!gotLock) {
 
 
 let autoUpdaterInitialized = false;
-function initAutoUpdater(mainWindow) {
+let updaterRef = null;
+let updateStatus = {
+  state: app.isPackaged ? 'idle' : 'dev',
+  version: '',
+  percent: 0,
+  error: '',
+  checkedAt: 0,
+};
+
+function fullUpdateStatus() {
+  return { ...updateStatus, currentVersion: app.getVersion(), packaged: app.isPackaged };
+}
+
+function setUpdateStatus(patch) {
+  updateStatus = { ...updateStatus, ...patch };
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('peak:update-status', fullUpdateStatus());
+  }
+}
+
+function initAutoUpdater() {
   if (autoUpdaterInitialized || !app.isPackaged) return;
   autoUpdaterInitialized = true;
 
@@ -1657,40 +1858,63 @@ function initAutoUpdater(mainWindow) {
     ({ autoUpdater } = require('electron-updater'));
   } catch (err) {
     console.error('[auto-updater] failed to load electron-updater:', err && err.message ? err.message : err);
+    setUpdateStatus({ state: 'error', error: 'Updater is not available in this build.' });
     return;
   }
+  updaterRef = autoUpdater;
 
+  // Quiet updates: download in the background, never restart by itself.
+  // The update installs the next time the user closes Peak, or when they click Restart.
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
+  autoUpdater.on('checking-for-update', () => setUpdateStatus({ state: 'checking', error: '' }));
+  autoUpdater.on('update-available', (info) =>
+    setUpdateStatus({ state: 'downloading', version: (info && info.version) || '', percent: 0 })
+  );
+  autoUpdater.on('update-not-available', () => setUpdateStatus({ state: 'none', checkedAt: Date.now() }));
+  autoUpdater.on('download-progress', (p) =>
+    setUpdateStatus({ state: 'downloading', percent: Math.round((p && p.percent) || 0) })
+  );
+  autoUpdater.on('update-downloaded', (info) =>
+    setUpdateStatus({
+      state: 'ready',
+      version: (info && info.version) || updateStatus.version,
+      percent: 100,
+      checkedAt: Date.now(),
+    })
+  );
   autoUpdater.on('error', (err) => {
     console.error('[auto-updater] error:', err && err.message ? err.message : err);
+    setUpdateStatus({ state: 'error', error: String((err && err.message) || err).slice(0, 200) });
   });
 
-  autoUpdater.on('update-downloaded', async (info) => {
-    try {
-      const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
-      const result = await dialog.showMessageBox(targetWin, {
-        type: 'info',
-        title: 'Update Ready',
-        message: `Peak ${info && info.version ? info.version : 'update'} has been downloaded.`,
-        detail: 'Restart now to apply the update.',
-        buttons: ['Restart Now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-      });
-      if (result.response === 0) {
-        autoUpdater.quitAndInstall();
-      }
-    } catch (err) {
-      console.error('[auto-updater] prompt error:', err && err.message ? err.message : err);
-    }
-  });
-
-  autoUpdater.checkForUpdates().catch((err) => {
-    console.error('[auto-updater] check failed:', err && err.message ? err.message : err);
-  });
+  const check = () => {
+    if (['checking', 'downloading', 'ready'].includes(updateStatus.state)) return;
+    autoUpdater.checkForUpdates().catch(() => {});
+  };
+  setTimeout(check, 8000);
+  setInterval(check, 4 * 60 * 60 * 1000);
 }
+
+ipcMain.handle('peak:get-update-status', () => fullUpdateStatus());
+ipcMain.handle('peak:check-for-updates', async () => {
+  if (app.isPackaged && updaterRef && !['checking', 'downloading', 'ready'].includes(updateStatus.state)) {
+    try {
+      await updaterRef.checkForUpdates();
+    } catch {
+      // status is updated by the 'error' event
+    }
+  }
+  return fullUpdateStatus();
+});
+ipcMain.handle('peak:install-update', () => {
+  if (updaterRef && updateStatus.state === 'ready') {
+    updaterRef.quitAndInstall();
+    return true;
+  }
+  return false;
+});
 
   app.whenReady()
     .then(async () => {

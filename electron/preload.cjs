@@ -141,6 +141,43 @@ contextBridge.exposeInMainWorld('peakDesktop', {
       ipcRenderer.send('peak:context-inspect', { webContentsId, x: Number(x) || 0, y: Number(y) || 0 });
     }
   },
+  contextSavePage: (webContentsId) => {
+    if (typeof webContentsId === 'number') {
+      ipcRenderer.send('peak:context-save-page', { webContentsId });
+    }
+  },
+  contextPrint: (webContentsId) => {
+    if (typeof webContentsId === 'number') {
+      ipcRenderer.send('peak:context-print', { webContentsId });
+    }
+  },
+  contextViewSource: (webContentsId, url) => {
+    if (typeof webContentsId === 'number' && typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      ipcRenderer.send('peak:context-view-source', { webContentsId, url });
+    }
+  },
+  contextCopyImage: (webContentsId, x, y) => {
+    if (typeof webContentsId === 'number') {
+      ipcRenderer.send('peak:context-copy-image', { webContentsId, x: Number(x) || 0, y: Number(y) || 0 });
+    }
+  },
+  contextReplaceMisspelling: (webContentsId, word) => {
+    if (typeof webContentsId === 'number' && typeof word === 'string') {
+      ipcRenderer.send('peak:context-replace-misspelling', { webContentsId, word: word.slice(0, 80) });
+    }
+  },
+  contextAddToDictionary: (webContentsId, word) => {
+    if (typeof webContentsId === 'number' && typeof word === 'string') {
+      ipcRenderer.send('peak:context-add-dictionary', { webContentsId, word: word.slice(0, 80) });
+    }
+  },
+  contextMediaAction: (webContentsId, action, x, y) => {
+    if (typeof webContentsId === 'number' && (action === 'pip' || action === 'loop')) {
+      ipcRenderer.send('peak:context-media-action', { webContentsId, action, x: Number(x) || 0, y: Number(y) || 0 });
+    }
+  },
+  getGpuSettings: () => ipcRenderer.invoke('peak:get-gpu-settings'),
+  setGpuSettings: (highPerformanceGpu) => ipcRenderer.invoke('peak:set-gpu-settings', Boolean(highPerformanceGpu)),
   openNewWindow: (options) => {
     const safeOpts = options && typeof options === 'object' ? {
       profile: options.profile === 'work' || options.profile === 'standard' ? options.profile : undefined,
@@ -168,4 +205,28 @@ contextBridge.exposeInMainWorld('peakDesktop', {
     }
     return ipcRenderer.invoke('peak:read-browser-bookmarks', browserId);
   },
+  onUpdateStatus: (callback) => {
+    const handler = (_event, status) => {
+      if (status && typeof status.state === 'string') callback(status);
+    };
+    ipcRenderer.on('peak:update-status', handler);
+    return () => ipcRenderer.removeListener('peak:update-status', handler);
+  },
+  getUpdateStatus: () => ipcRenderer.invoke('peak:get-update-status'),
+  checkForUpdates: () => ipcRenderer.invoke('peak:check-for-updates'),
+  installUpdate: () => ipcRenderer.invoke('peak:install-update'),
+});
+
+// Shortcuts pressed while a web page has focus are forwarded here by the main process
+ipcRenderer.on('peak:shortcut', (_event, shortcut) => {
+  if (!shortcut || typeof shortcut.key !== 'string' || shortcut.key.length > 2) return;
+  document.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: shortcut.key,
+      ctrlKey: true,
+      shiftKey: Boolean(shortcut.shift),
+      bubbles: true,
+      cancelable: true,
+    })
+  );
 });

@@ -15,6 +15,7 @@ import type {
   BrowserTab,
   EcoMode,
   EcoSettings,
+  GpuSettingsState,
   PeakMemoryMetrics,
 } from '../../types/browser';
 import { isInternalUrl } from '../../data/defaults';
@@ -92,8 +93,16 @@ export function EcoPage({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [memMetrics, setMemMetrics] = useState<PeakMemoryMetrics | null>(null);
   const [memLoading, setMemLoading] = useState(false);
+  const [gpuSettings, setGpuSettings] = useState<GpuSettingsState | null>(null);
   const isDesktop =
     typeof window !== 'undefined' && Boolean(window.peakDesktop?.isElectron);
+
+  useEffect(() => {
+    if (!isDesktop || !window.peakDesktop?.getGpuSettings) return;
+    void window.peakDesktop.getGpuSettings().then((s) => {
+      if (s) setGpuSettings(s);
+    }).catch(() => {});
+  }, [isDesktop]);
 
   const refreshMemory = useCallback(async () => {
     const fn = window.peakDesktop?.getMemoryMetrics;
@@ -436,6 +445,58 @@ export function EcoPage({
               {eco.autoSleepLoaded ? 'Enabled' : 'Off'}
             </button>
           </div>
+
+          <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+            <div>
+              <p className="text-xs font-semibold">Pause video in hidden tabs</p>
+              <p className="text-xs text-[var(--vesper-text-muted)] mt-0.5">
+                Automatically pauses playing videos when you switch to another tab (off by default).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onUpdateEco({ pauseHiddenVideos: !eco.pauseHiddenVideos })}
+              className={`px-3 py-1.5 text-xs font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
+                eco.pauseHiddenVideos
+                  ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                  : 'border border-[var(--vesper-border)] text-[var(--vesper-text-muted)]'
+              }`}
+            >
+              {eco.pauseHiddenVideos ? 'Enabled' : 'Off'}
+            </button>
+          </div>
+
+          {isDesktop && gpuSettings && (
+            <div className="px-4 py-3.5 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold">Laptop high-performance GPU</p>
+                <p className="text-xs text-[var(--vesper-text-muted)] mt-0.5">
+                  Forces the dedicated GPU on dual-GPU laptops (uses more battery).
+                  {gpuSettings.restartRequired && (
+                    <span className="ml-1 font-medium text-[var(--vesper-warning)]">
+                      Restart Peak to apply change.
+                    </span>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !gpuSettings.highPerformanceGpu;
+                  void window.peakDesktop?.setGpuSettings?.(next).then((res) => {
+                    if (res) setGpuSettings(res);
+                  });
+                }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
+                  gpuSettings.highPerformanceGpu
+                    ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                    : 'border border-[var(--vesper-border)] text-[var(--vesper-text-muted)]'
+                }`}
+              >
+                {gpuSettings.highPerformanceGpu ? 'Enabled' : 'Off'}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* Live Open Tabs Table + Bulk Multi-Tab Controller */}
@@ -566,6 +627,8 @@ export function EcoPage({
                           ? isKeptAwake && !isInternal
                             ? 'Active · Kept awake (never sleeps)'
                             : 'Active · Sleeps when idle'
+                          : tab.audible
+                          ? 'Playing audio · protected from sleep'
                           : isKeptAwake && !isInternal
                           ? 'Live in background (never sleeps)'
                           : tab.sleeping
@@ -620,7 +683,7 @@ export function EcoPage({
                       <Pin className="w-3.5 h-3.5" />
                     </button>
 
-                    {!isActive && !isInternal && !isKeptAwake && (
+                    {!isActive && !isInternal && !isKeptAwake && !tab.audible && (
                       <button
                         type="button"
                         onClick={() => onToggleTabSleep(tab.id)}

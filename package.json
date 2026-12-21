@@ -1,7 +1,7 @@
 {
   "name": "peak-browser",
   "private": true,
-  "version": "3.5.0",
+  "version": "3.5.3",
   "type": "module",
   "main": "electron/main.cjs",
   "description": "Peak — privacy-first browser by FloresOps",

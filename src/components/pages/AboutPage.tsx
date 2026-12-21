@@ -9,8 +9,9 @@ import {
   Heart,
   Smartphone,
   Globe,
+  RefreshCw,
 } from 'lucide-react';
-import type { ProfileId, ProfileState } from '../../types/browser';
+import type { ProfileId, ProfileState, UpdateStatus } from '../../types/browser';
 import { PWAInstallButton } from '../PWAInstallButton';
 
 interface AboutPageProps {
@@ -18,6 +19,7 @@ interface AboutPageProps {
   onImportBackup: (data: Record<ProfileId, ProfileState>) => void;
   onResetWorkspace: () => void;
   onOpenGuide: () => void;
+  onOpenUpdates?: () => void;
 }
 
 type LegalTab = 'support' | 'terms' | 'privacy' | 'backups';
@@ -31,11 +33,17 @@ export function AboutPage({
   onImportBackup,
   onResetWorkspace,
   onOpenGuide,
+  onOpenUpdates,
 }: AboutPageProps) {
   const [tab, setTab] = useState<LegalTab>('support');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [isDefaultBrowser, setIsDefaultBrowser] = useState<boolean | null>(null);
+  const [appVersion, setAppVersion] = useState<string>(
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.5.2'
+  );
+  const [updateInfo, setUpdateInfo] = useState<UpdateStatus | null>(null);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const isDesktop =
     typeof window !== 'undefined' && Boolean(window.peakDesktop?.isElectron);
@@ -46,6 +54,59 @@ export function AboutPage({
       setIsDefaultBrowser(Boolean(val));
     });
   }, [isDesktop]);
+
+  useEffect(() => {
+    let active = true;
+    const bridge = window.peakDesktop;
+    if (bridge?.getUpdateStatus) {
+      void bridge
+        .getUpdateStatus()
+        .then((s) => {
+          if (!active || !s) return;
+          if (s.currentVersion) setAppVersion(s.currentVersion);
+          setUpdateInfo(s);
+        })
+        .catch(() => {});
+    }
+    const off = bridge?.onUpdateStatus?.((s) => {
+      if (!active || !s) return;
+      if (s.currentVersion) setAppVersion(s.currentVersion);
+      setUpdateInfo(s);
+    });
+    return () => {
+      active = false;
+      off?.();
+    };
+  }, []);
+
+  const handleCheckForUpdates = async () => {
+    const bridge = window.peakDesktop;
+    if (bridge?.checkForUpdates) {
+      setCheckingUpdates(true);
+      try {
+        const res = await bridge.checkForUpdates();
+        if (res) {
+          if (res.currentVersion) setAppVersion(res.currentVersion);
+          setUpdateInfo(res);
+          if (res.state === 'none') {
+            setNotice(`You are running the latest version (v${res.currentVersion || appVersion}).`);
+          } else if (res.state === 'dev') {
+            setNotice(`Dev build (v${res.currentVersion || appVersion}) — automatic updates run in the installed .exe.`);
+          } else if (res.state === 'downloading') {
+            setNotice(`Downloading update v${res.version} (${res.percent}%)...`);
+          } else if (res.state === 'ready') {
+            setNotice(`Update v${res.version} is ready to install.`);
+          } else if (res.state === 'error') {
+            setNotice(`Update check failed: ${res.error || 'Unknown error'}`);
+          }
+        }
+      } finally {
+        setCheckingUpdates(false);
+      }
+      return;
+    }
+    onOpenUpdates?.();
+  };
 
   const copyValue = async (key: string, value: string) => {
     try {
@@ -108,7 +169,7 @@ export function AboutPage({
             />
             <div>
               <p className="text-xs font-medium text-[var(--vesper-accent)] mb-1">
-                Peak by FloresOps · v3.2.0 · Free Software
+                Peak by FloresOps · v{appVersion} · Free Software
               </p>
               <h1 className="font-display font-semibold text-2xl tracking-tight">
                 Support, Donations & Legal
@@ -118,13 +179,33 @@ export function AboutPage({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onOpenGuide}
-            className="px-3.5 py-2 text-xs font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Open User Guide
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleCheckForUpdates()}
+              disabled={checkingUpdates}
+              className="px-3.5 py-2 text-xs font-medium rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] hover:bg-[var(--vesper-accent-hover)] disabled:opacity-60 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdates ? 'animate-spin' : ''}`} />
+              {updateInfo?.state === 'ready' ? 'Update ready' : checkingUpdates ? 'Checking…' : 'Check for updates'}
+            </button>
+            {onOpenUpdates && (
+              <button
+                type="button"
+                onClick={onOpenUpdates}
+                className="px-3 py-2 text-xs font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] whitespace-nowrap cursor-pointer"
+              >
+                Updates
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="px-3.5 py-2 text-xs font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] whitespace-nowrap cursor-pointer"
+            >
+              Open User Guide
+            </button>
+          </div>
         </div>
 
         {/* Segmented Tabs */}

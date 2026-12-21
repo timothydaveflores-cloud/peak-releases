@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Play, Search, ExternalLink } from 'lucide-react';
 import { TOUR_STEPS } from '../TourOverlay';
 
@@ -103,6 +103,19 @@ export function GuidePage({
   onNavigate,
 }: GuidePageProps) {
   const [query, setQuery] = useState('');
+  const [appVersion, setAppVersion] = useState<string>(
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.5.2'
+  );
+
+  useEffect(() => {
+    let active = true;
+    void window.peakDesktop?.getUpdateStatus?.().then((s) => {
+      if (active && s?.currentVersion) setAppVersion(s.currentVersion);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const isMac =
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
   const modKey = isMac ? '⌘' : 'Ctrl';
@@ -123,13 +136,13 @@ export function GuidePage({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[var(--vesper-border)] pb-5">
           <div>
             <p className="text-xs font-medium text-[var(--vesper-accent)] mb-1">
-              Peak by FloresOps · v3.2.0
+              Peak by FloresOps · v{appVersion}
             </p>
             <h1 className="font-display font-semibold text-2xl tracking-tight">
               User Guide & Interactive Tour
             </h1>
             <p className="text-sm text-[var(--vesper-text-muted)] mt-1">
-              Complete guide to Peak v3.2.0—Signature Full Themes, Edge/Chrome Bookmark Import &amp; Trimmer, multi-window profiles, bulk &amp; per-tab sleep controls, Unsplit view, Windows Default Browser setup, and encrypted Vault.
+              Complete guide to Peak v{appVersion}—Signature Full Themes, Edge/Chrome Bookmark Import &amp; Trimmer, pinned bookmark folders, tab audio &amp; mute controls, fuller context menu, multi-window profiles, bulk &amp; per-tab sleep controls, Unsplit view, Windows Default Browser setup, and encrypted Vault.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

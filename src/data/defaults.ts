@@ -106,6 +106,7 @@ export const INTERNAL_PAGES: { url: string; title: string; subtitle: string }[] 
   { url: 'peak://shield', title: 'Shield & Ad-Blocker', subtitle: 'Real ad blocker, YouTube skipper & encrypted DNS' },
   { url: 'peak://eco', title: 'Tabs & Sleep', subtitle: 'Pin tabs and auto-sleep idle pages' },
   { url: 'peak://vault', title: 'Encrypted Vault', subtitle: 'AES-GCM 256-bit local storage' },
+  { url: 'peak://updates', title: 'Updates', subtitle: 'Version, check for updates, restart to install' },
   { url: 'peak://history', title: 'History', subtitle: 'Pages you visited' },
   { url: 'peak://downloads', title: 'Downloads', subtitle: 'Active transfers and saved file history' },
   { url: 'peak://themes', title: 'Themes & Layout', subtitle: 'Appearance, wallpapers, and tabs' },

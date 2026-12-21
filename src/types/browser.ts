@@ -45,6 +45,8 @@ export interface BrowserTab {
   sleeping?: boolean;
   sleptAt?: number;
   keepAwake?: boolean;
+  audible?: boolean;
+  muted?: boolean;
   lastVisited: number;
 }
 
@@ -55,6 +57,7 @@ export interface EcoSettings {
   idleTimeoutSeconds: number;
   keepPinnedAwake: boolean;
   autoSleepLoaded: boolean;
+  pauseHiddenVideos?: boolean;
   neverSleepDomains: string[];
 }
 
@@ -195,6 +198,7 @@ export interface ProfileState {
   tabs: BrowserTab[];
   activeTabId: string;
   bookmarks: BookmarkItem[];
+  pinnedFolders?: BookmarkCategory[];
   socials: SocialAccount[];
   socialNotes: SocialStatusNote[];
   shield: ShieldSettings;
@@ -222,14 +226,34 @@ export interface DownloadEntry {
   canShow: boolean;
 }
 
+export interface UpdateStatus {
+  state: 'dev' | 'idle' | 'checking' | 'none' | 'downloading' | 'ready' | 'error';
+  version: string;
+  percent: number;
+  error: string;
+  checkedAt: number;
+  currentVersion: string;
+  packaged: boolean;
+}
+
+export interface GpuSettingsState {
+  highPerformanceGpu: boolean;
+  activeAtLaunch: boolean;
+  restartRequired: boolean;
+}
+
 export interface PageContextMenuPayload {
   webContentsId: number;
   x: number;
   y: number;
+  pageURL?: string;
   linkURL: string;
+  linkText?: string;
   srcURL: string;
   mediaType: string;
   selectionText: string;
+  misspelledWord?: string;
+  dictionarySuggestions?: string[];
   isEditable: boolean;
   editFlags: { canCut: boolean; canCopy: boolean; canPaste: boolean; canSelectAll: boolean };
   canGoBack: boolean;
@@ -273,10 +297,23 @@ export interface PeakDesktopBridge {
   cancelDownload?: (id: string) => void;
   showDownloadInFolder?: (id: string) => void;
   openDownload?: (id: string) => void;
+  onUpdateStatus?: (callback: (status: UpdateStatus) => void) => () => void;
+  getUpdateStatus?: () => Promise<UpdateStatus>;
+  checkForUpdates?: () => Promise<UpdateStatus>;
+  installUpdate?: () => Promise<boolean>;
   onPageContextMenu?: (callback: (payload: PageContextMenuPayload) => void) => () => void;
   contextEditAction?: (webContentsId: number, action: 'cut' | 'copy' | 'paste' | 'selectAll') => void;
   contextDownloadUrl?: (webContentsId: number, url: string) => void;
   contextInspect?: (webContentsId: number, x: number, y: number) => void;
+  contextSavePage?: (webContentsId: number) => void;
+  contextPrint?: (webContentsId: number) => void;
+  contextViewSource?: (webContentsId: number, url: string) => void;
+  contextCopyImage?: (webContentsId: number, x: number, y: number) => void;
+  contextReplaceMisspelling?: (webContentsId: number, word: string) => void;
+  contextAddToDictionary?: (webContentsId: number, word: string) => void;
+  contextMediaAction?: (webContentsId: number, action: 'pip' | 'loop', x: number, y: number) => void;
+  getGpuSettings?: () => Promise<GpuSettingsState>;
+  setGpuSettings?: (highPerformanceGpu: boolean) => Promise<GpuSettingsState>;
   openNewWindow?: (options?: {
     profile?: ProfileId;
     initialUrl?: string;
@@ -305,6 +342,7 @@ export interface ImportedBookmarkCandidate {
 }
 
 declare global {
+  const __APP_VERSION__: string;
   interface Window {
     peakDesktop?: PeakDesktopBridge;
   }

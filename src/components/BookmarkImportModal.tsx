@@ -7,6 +7,8 @@ import {
   FolderOpen,
   ArrowLeft,
   Download,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import type {
   BookmarkCategory,
@@ -39,19 +41,42 @@ interface BookmarkImportModalProps {
   onConfirmImport: (items: BookmarkItem[]) => void;
 }
 
+const REDUNDANT_ROOT_PREFIXES = [
+  /^favorites bar\s*\/\s*/i,
+  /^bookmarks bar\s*\/\s*/i,
+  /^other favorites\s*\/\s*/i,
+  /^other bookmarks\s*\/\s*/i,
+  /^synced bookmarks\s*\/\s*/i,
+  /^mobile bookmarks\s*\/\s*/i,
+];
+
+function formatFolderLabel(folder: string): string {
+  const trimmed = folder.trim();
+  for (const re of REDUNDANT_ROOT_PREFIXES) {
+    if (re.test(trimmed)) {
+      const stripped = trimmed.replace(re, '').trim();
+      if (stripped) return stripped;
+    }
+  }
+  return trimmed || 'General';
+}
+
 export function BookmarkImportModal({
   existingBookmarks,
   onClose,
   onConfirmImport,
 }: BookmarkImportModalProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const chipStripRef = useRef<HTMLDivElement | null>(null);
   const [detected, setDetected] = useState<DetectedBrowserBookmarksSource[]>([]);
   const [loadingSource, setLoadingSource] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sourceLabel, setSourceLabel] = useState<string | null>(null);
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [search, setSearch] = useState('');
+  const [folderQuery, setFolderQuery] = useState('');
   const [folderFilter, setFolderFilter] = useState<string>('All');
+  const [wrapFolders, setWrapFolders] = useState(false);
   const [pinTopEight, setPinTopEight] = useState(false);
 
   const isElectron =
@@ -110,7 +135,9 @@ export function BookmarkImportModal({
     setSourceLabel(label);
     setRows(built);
     setSearch('');
+    setFolderQuery('');
     setFolderFilter('All');
+    setWrapFolders(false);
   };
 
   const handleImportFromBrowser = async (src: DetectedBrowserBookmarksSource) => {
@@ -152,8 +179,22 @@ export function BookmarkImportModal({
     for (const r of rows) {
       map.set(r.folder, (map.get(r.folder) ?? 0) + 1);
     }
-    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+    return Array.from(map.entries())
+      .map(([folder, count]) => ({
+        folder,
+        label: formatFolderLabel(folder),
+        count,
+      }))
+      .sort((a, b) => b.count - a.count);
   }, [rows]);
+
+  const filteredFolders = useMemo(() => {
+    const q = folderQuery.trim().toLowerCase();
+    if (!q) return folderCounts;
+    return folderCounts.filter(
+      (f) => f.label.toLowerCase().includes(q) || f.folder.toLowerCase().includes(q)
+    );
+  }, [folderCounts, folderQuery]);
 
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -188,6 +229,10 @@ export function BookmarkImportModal({
 
   const updateRowCategory = (key: string, category: BookmarkCategory) => {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, category } : r)));
+  };
+
+  const scrollChips = (dir: -1 | 1) => {
+    chipStripRef.current?.scrollBy({ left: dir * 240, behavior: 'smooth' });
   };
 
   const handleConfirm = () => {
@@ -317,7 +362,7 @@ export function BookmarkImportModal({
         ) : (
           <>
             {/* Trimmer Controls */}
-            <div className="px-5 py-3 border-b border-[var(--vesper-border)] bg-[var(--vesper-canvas)] space-y-3 shrink-0">
+            <div className="px-5 py-3 border-b border-[var(--vesper-border)] bg-[var(--vesper-canvas)] space-y-2.5 shrink-0">
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1">
                   <Search className="w-3.5 h-3.5 text-[var(--vesper-text-subtle)] absolute left-3 top-1/2 -translate-y-1/2" />
@@ -357,33 +402,102 @@ export function BookmarkImportModal({
               </div>
 
               {folderCounts.length > 1 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setFolderFilter('All')}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
-                      folderFilter === 'All'
-                        ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
-                        : 'border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
-                    }`}
-                  >
-                    All ({rows.length})
-                  </button>
-                  {folderCounts.slice(0, 20).map(([folder, count]) => (
+                <div className="space-y-2">
+                  {/* Searchable Folder Dropdown Row */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative flex-1 min-w-[160px] max-w-[220px]">
+                      <FolderOpen className="w-3 h-3 text-[var(--vesper-text-subtle)] absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={folderQuery}
+                        onChange={(e) => setFolderQuery(e.target.value)}
+                        placeholder="Find folder..."
+                        aria-label="Filter folder list"
+                        className="w-full pl-7 pr-2 py-1 text-[11px] rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <select
+                      aria-label="Jump to folder"
+                      value={folderFilter}
+                      onChange={(e) => setFolderFilter(e.target.value)}
+                      className="flex-1 min-w-[180px] px-2.5 py-1 text-[11px] rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] cursor-pointer"
+                    >
+                      <option value="All">All folders ({rows.length})</option>
+                      {filteredFolders.map((f) => (
+                        <option key={f.folder} value={f.folder}>
+                          {f.label} ({f.count})
+                        </option>
+                      ))}
+                    </select>
                     <button
-                      key={folder}
                       type="button"
-                      onClick={() => setFolderFilter(folder)}
-                      className={`px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
-                        folderFilter === folder
-                          ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
-                          : 'border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
+                      onClick={() => setWrapFolders((v) => !v)}
+                      className="px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] whitespace-nowrap cursor-pointer"
+                    >
+                      {wrapFolders ? 'Single row' : `Show all (${filteredFolders.length})`}
+                    </button>
+                  </div>
+
+                  {/* Folder Chips: Wrapped or Arrow-Scrollable with Visible Scrollbar */}
+                  <div className="flex items-center gap-1.5">
+                    {!wrapFolders && (
+                      <button
+                        type="button"
+                        onClick={() => scrollChips(-1)}
+                        aria-label="Scroll folders left"
+                        className="p-1 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] shrink-0 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <div
+                      ref={chipStripRef}
+                      className={`flex-1 min-w-0 flex items-center gap-1.5 ${
+                        wrapFolders
+                          ? 'flex-wrap max-h-28 overflow-y-auto vesper-scroll pr-1'
+                          : 'overflow-x-auto vesper-scroll pb-1'
                       }`}
                     >
-                      <FolderOpen className="w-3 h-3" />
-                      {folder.length > 26 ? `${folder.slice(0, 26)}…` : folder} ({count})
-                    </button>
-                  ))}
+                      <button
+                        type="button"
+                        onClick={() => setFolderFilter('All')}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 cursor-pointer ${
+                          folderFilter === 'All'
+                            ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
+                            : 'border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
+                        }`}
+                      >
+                        All ({rows.length})
+                      </button>
+                      {filteredFolders.map((f) => (
+                        <button
+                          key={f.folder}
+                          type="button"
+                          title={f.folder}
+                          onClick={() => setFolderFilter(f.folder)}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] whitespace-nowrap shrink-0 flex items-center gap-1 cursor-pointer ${
+                            folderFilter === f.folder
+                              ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
+                              : 'border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
+                          }`}
+                        >
+                          <FolderOpen className="w-3 h-3 shrink-0" />
+                          <span>{f.label.length > 32 ? `${f.label.slice(0, 32)}…` : f.label}</span>
+                          <span className="opacity-75">({f.count})</span>
+                        </button>
+                      ))}
+                    </div>
+                    {!wrapFolders && (
+                      <button
+                        type="button"
+                        onClick={() => scrollChips(1)}
+                        aria-label="Scroll folders right"
+                        className="p-1 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:bg-[var(--vesper-surface-hover)] shrink-0 cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -423,9 +537,9 @@ export function BookmarkImportModal({
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] font-mono text-[var(--vesper-text-subtle)] truncate">
+                      <p className="text-[11px] font-mono text-[var(--vesper-text-subtle)] truncate" title={row.folder}>
                         {row.domain}
-                        <span className="font-sans"> · {row.folder}</span>
+                        <span className="font-sans"> · {formatFolderLabel(row.folder)}</span>
                       </p>
                     </div>
                     <select

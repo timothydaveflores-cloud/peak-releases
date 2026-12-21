@@ -1,0 +1,171 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('peakDesktop', {
+  isElectron: true,
+  syncShieldConfig: (config) => {
+    if (config && typeof config === 'object') {
+      ipcRenderer.send('peak:sync-shield-config', {
+        enabled: Boolean(config.enabled),
+        youtubeSkipEnabled: Boolean(config.youtubeSkipEnabled),
+        dohEnabled: Boolean(config.dohEnabled),
+        customRules: Array.isArray(config.customRules) ? config.customRules : [],
+      });
+    }
+  },
+  getBlockedCount: (partition) => {
+    return ipcRenderer.invoke('peak:get-blocked-count', partition);
+  },
+  onBlockedCountUpdated: (callback) => {
+    const handler = (_event, payload) => {
+      if (
+        payload &&
+        typeof payload.partition === 'string' &&
+        typeof payload.count === 'number'
+      ) {
+        callback(payload);
+      }
+    };
+    ipcRenderer.on('peak:blocked-count-updated', handler);
+    return () => ipcRenderer.removeListener('peak:blocked-count-updated', handler);
+  },
+  clearPrivateSession: () => {
+    return ipcRenderer.invoke('peak:clear-private-session');
+  },
+  openExternal: (url) => {
+    ipcRenderer.send('peak:open-external', url);
+  },
+  onOpenNewTab: (callback) => {
+    const handler = (_event, url) => {
+      if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+        callback(url);
+      }
+    };
+    ipcRenderer.on('peak:open-new-tab', handler);
+    return () => ipcRenderer.removeListener('peak:open-new-tab', handler);
+  },
+  syncSitePermissions: (partition, rules) => {
+    if (partition !== 'persist:standard' && partition !== 'persist:work') return;
+    ipcRenderer.send('peak:sync-site-permissions', {
+      partition,
+      rules: Array.isArray(rules) ? rules : [],
+    });
+  },
+  onPermissionRequest: (callback) => {
+    const handler = (_event, payload) => {
+      if (
+        payload &&
+        typeof payload.requestId === 'string' &&
+        typeof payload.partition === 'string' &&
+        typeof payload.origin === 'string' &&
+        typeof payload.permission === 'string'
+      ) {
+        callback(payload);
+      }
+    };
+    ipcRenderer.on('peak:permission-request', handler);
+    return () => ipcRenderer.removeListener('peak:permission-request', handler);
+  },
+  onPermissionExpired: (callback) => {
+    const handler = (_event, requestId) => {
+      if (typeof requestId === 'string') {
+        callback(requestId);
+      }
+    };
+    ipcRenderer.on('peak:permission-expired', handler);
+    return () => ipcRenderer.removeListener('peak:permission-expired', handler);
+  },
+  respondToPermission: (requestId, decision) => {
+    if (typeof requestId === 'string' && typeof decision === 'string') {
+      ipcRenderer.send('peak:permission-response', { requestId, decision });
+    }
+  },
+  getMemoryMetrics: () => {
+    return ipcRenderer.invoke('peak:get-memory-metrics');
+  },
+  getCacheSize: (partition) => {
+    return ipcRenderer.invoke('peak:get-cache-size', partition);
+  },
+  clearCacheOnly: (partition) => {
+    return ipcRenderer.invoke('peak:clear-cache-only', partition);
+  },
+  clearSiteData: (partition, origin) => {
+    return ipcRenderer.invoke('peak:clear-site-data', { partition, origin });
+  },
+  clearAllSiteData: (partition) => {
+    return ipcRenderer.invoke('peak:clear-all-site-data', partition);
+  },
+  onDownloadUpdated: (callback) => {
+    const handler = (_event, payload) => {
+      if (payload && typeof payload.id === 'string' && typeof payload.filename === 'string') {
+        callback(payload);
+      }
+    };
+    ipcRenderer.on('peak:download-updated', handler);
+    return () => ipcRenderer.removeListener('peak:download-updated', handler);
+  },
+  cancelDownload: (id) => {
+    if (typeof id === 'string') ipcRenderer.send('peak:cancel-download', id);
+  },
+  showDownloadInFolder: (id) => {
+    if (typeof id === 'string') ipcRenderer.send('peak:show-download-in-folder', id);
+  },
+  openDownload: (id) => {
+    if (typeof id === 'string') ipcRenderer.send('peak:open-download', id);
+  },
+  onOpenInternalPage: (callback) => {
+  const handler = (_event, url) => {
+    if (typeof url === 'string' && /^peak:\/\/[a-z0-9-]+$/i.test(url)) callback(url);
+  };
+  ipcRenderer.on('peak:open-internal-page', handler);
+  return () => ipcRenderer.removeListener('peak:open-internal-page', handler);
+},
+  onPageContextMenu: (callback) => {
+    const handler = (_event, payload) => {
+      if (payload && typeof payload.webContentsId === 'number') callback(payload);
+    };
+    ipcRenderer.on('peak:page-context-menu', handler);
+    return () => ipcRenderer.removeListener('peak:page-context-menu', handler);
+  },
+  contextEditAction: (webContentsId, action) => {
+    if (typeof webContentsId === 'number' && ['cut','copy','paste','selectAll'].includes(action)) {
+      ipcRenderer.send('peak:context-edit-action', { webContentsId, action });
+    }
+  },
+  contextDownloadUrl: (webContentsId, url) => {
+    if (typeof webContentsId === 'number' && typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      ipcRenderer.send('peak:context-download-url', { webContentsId, url });
+    }
+  },
+  contextInspect: (webContentsId, x, y) => {
+    if (typeof webContentsId === 'number') {
+      ipcRenderer.send('peak:context-inspect', { webContentsId, x: Number(x) || 0, y: Number(y) || 0 });
+    }
+  },
+  openNewWindow: (options) => {
+    const safeOpts = options && typeof options === 'object' ? {
+      profile: options.profile === 'work' || options.profile === 'standard' ? options.profile : undefined,
+      initialUrl: typeof options.initialUrl === 'string' ? options.initialUrl : undefined,
+      isPrivate: Boolean(options.isPrivate),
+      detached: Boolean(options.detached),
+    } : {};
+    return ipcRenderer.invoke('peak:open-new-window', safeOpts);
+  },
+  getWindowCount: () => {
+    return ipcRenderer.invoke('peak:get-window-count');
+  },
+  isDefaultBrowser: () => {
+    return ipcRenderer.invoke('peak:is-default-browser');
+  },
+  openDefaultAppsSettings: () => {
+    return ipcRenderer.invoke('peak:open-default-apps-settings');
+  },
+  detectBrowserBookmarks: () => {
+    return ipcRenderer.invoke('peak:detect-browser-bookmarks');
+  },
+  readBrowserBookmarks: (browserId) => {
+    if (browserId !== 'edge' && browserId !== 'chrome' && browserId !== 'brave') {
+      return Promise.resolve(null);
+    }
+    return ipcRenderer.invoke('peak:read-browser-bookmarks', browserId);
+  },
+});

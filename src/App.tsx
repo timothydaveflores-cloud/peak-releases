@@ -1,0 +1,2184 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  PageContextMenuPayload,
+  BookmarkItem,
+  BrowserTab,
+  CustomFilterRule,
+  DownloadEntry,
+  EcoSettings,
+  EncryptedEnvelope,
+  PendingPermissionRequest,
+  ProfileId,
+  ProfileState,
+  SitePermissionDecision,
+  SitePermissionKey,
+  SitePermissionRule,
+  SocialAccount,
+  SocialPlatformId,
+  SocialStatusNote,
+  TabGroupId,
+  ThemePreferences,
+  VaultItem,
+} from './types/browser';
+import {
+  INTERNAL_PAGES,
+  createDefaultEco,
+  createDefaultProfile,
+  createDefaultShield,
+  createNewTab,
+  isInternalUrl,
+  normalizeInternalUrl,
+} from './data/defaults';
+import { classifyBookmark, extractDomain, normalizeUrlKey } from './utils/bookmarks';
+import { changeVaultPassphrase, reencryptVaultWithDek } from './utils/crypto';
+import { BrowserChrome } from './components/BrowserChrome';
+import { SocialsDrawer } from './components/SocialsDrawer';
+import { NewTabPage } from './components/pages/NewTabPage';
+import { WebViewport } from './components/pages/WebViewport';
+import { BookmarksPage } from './components/pages/BookmarksPage';
+import { ShieldPage } from './components/pages/ShieldPage';
+import { EcoPage } from './components/pages/EcoPage';
+import { VaultPage } from './components/pages/VaultPage';
+import { ThemesPage } from './components/pages/ThemesPage';
+import { GuidePage } from './components/pages/GuidePage';
+import { AboutPage } from './components/pages/AboutPage';
+import { SplitViewPane } from './components/SplitViewPane';
+import { TourOverlay } from './components/TourOverlay';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PeakPageBackdrop, useWallpaperState } from './components/PeakPageBackdrop';
+import { PermissionPrompt } from './components/PermissionPrompt';
+import { DownloadsBar } from './components/DownloadsBar';
+import { DownloadsPage } from './components/pages/DownloadsPage';
+import { HistoryPage } from './components/pages/HistoryPage';
+import { CommandPalette, type PaletteItem } from './components/CommandPalette';
+import { recordNavigation, getHistory } from './utils/history';
+import { PageContextMenu } from './components/PageContextMenu';
+import { FindInPageBar } from './components/FindInPageBar';
+
+const PROFILES_STORAGE_KEY = 'peak_profiles_v1';
+const LEGACY_PROFILES_KEY = 'vesper_profiles_v2';
+const PROFILE_STORAGE_KEYS: Record<ProfileId, string> = {
+  standard: 'peak_profile_standard_v1',
+  work: 'peak_profile_work_v1',
+};
+const ACTIVE_PROFILE_KEY = 'peak_active_profile_v1';
+const VAULT_STORAGE_KEY = 'vesper_vault_envelope_v1';
+const VAULT_AUTOLOCK_KEY = 'peak_vault_autolock_min_v1';
+
+interface LaunchOptions {
+  profile: ProfileId | null;
+  initialUrl: string | null;
+  isPrivate: boolean;
+  detached: boolean;
+}
+
+function readLaunchOptions(): LaunchOptions {
+  if (typeof window === 'undefined') {
+    return { profile: null, initialUrl: null, isPrivate: false, detached: false };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawProfile = params.get('profile');
+  const profile: ProfileId | null =
+    rawProfile === 'work' || rawProfile === 'standard' ? rawProfile : null;
+  const rawUrl = params.get('url');
+  let initialUrl: string | null = null;
+  if (rawUrl && (/^https?:\/\//i.test(rawUrl) || /^peak:\/\/[a-z0-9-]+$/i.test(rawUrl))) {
+    initialUrl = rawUrl;
+  }
+  return {
+    profile,
+    initialUrl,
+    isPrivate: params.get('private') === '1',
+    detached: params.get('detached') === '1',
+  };
+}
+
+function mergeSharedProfilePrefs(target: ProfileState, incoming: ProfileState): ProfileState {
+  return {
+    ...target,
+    bookmarks: incoming.bookmarks,
+    socials: incoming.socials,
+    socialNotes: incoming.socialNotes,
+    shield: incoming.shield,
+    sitePermissions: incoming.sitePermissions,
+    eco: incoming.eco,
+    theme: incoming.theme,
+  };
+}
+
+function hydrateProfile(raw: ProfileState | undefined, id: ProfileId): ProfileState {
+  if (!raw || !raw.tabs?.length) {
+    return createDefaultProfile(id);
+  }
+  const normalizedTabs = raw.tabs.map((t) => ({
+    ...t,
+    url: normalizeInternalUrl(t.url),
+    history: t.history.map(normalizeInternalUrl),
+  }));
+  const rawShield = (raw.shield ?? {}) as Partial<ProfileState['shield']>;
+  const defaults = createDefaultShield();
+  const cleanTabs = normalizedTabs.map((t) =>
+    t.url === 'peak://vpn' || t.url === 'peak://lab'
+      ? { ...t, url: 'peak://newtab', title: 'New Tab' }
+      : t
+  );
+  return {
+    ...raw,
+    tabs: cleanTabs,
+    shield: {
+      enabled: typeof rawShield.enabled === 'boolean' ? rawShield.enabled : defaults.enabled,
+      youtubeSkipEnabled:
+        typeof rawShield.youtubeSkipEnabled === 'boolean'
+          ? rawShield.youtubeSkipEnabled
+          : defaults.youtubeSkipEnabled,
+      dohEnabled:
+        typeof rawShield.dohEnabled === 'boolean' ? rawShield.dohEnabled : defaults.dohEnabled,
+      customRules: Array.isArray(rawShield.customRules) ? rawShield.customRules : [],
+    },
+    sitePermissions: Array.isArray(raw.sitePermissions) ? raw.sitePermissions : [],
+    eco: raw.eco ? raw.eco : createDefaultEco(),
+  };
+}
+
+const UI_MIGRATION_KEY = 'peak_ui_mig_v23';
+const LEGACY_SEEDED_BOOKMARK_IDS = new Set([
+  'bm-1', 'bm-2', 'bm-3', 'bm-4', 'bm-5', 'bm-6', 'bm-7', 'bm-8', 'bm-9', 'bm-10',
+  'wbm-1', 'wbm-2', 'wbm-3', 'wbm-4', 'wbm-5', 'wbm-6', 'wbm-7',
+]);
+
+function applyOneTimeMigration(profiles: Record<ProfileId, ProfileState>): Record<ProfileId, ProfileState> {
+  try {
+    if (localStorage.getItem(UI_MIGRATION_KEY) === '1') return profiles;
+    localStorage.setItem(UI_MIGRATION_KEY, '1');
+  } catch {
+    return profiles;
+  }
+  const clean = (p: ProfileState): ProfileState => ({
+    ...p,
+    theme: { ...p.theme, showBookmarksBar: false },
+    bookmarks: p.bookmarks.filter((b) => !LEGACY_SEEDED_BOOKMARK_IDS.has(b.id)),
+  });
+  return { standard: clean(profiles.standard), work: clean(profiles.work) };
+}
+
+function loadInitialProfiles(): Record<ProfileId, ProfileState> {
+  try {
+    const stdRaw = localStorage.getItem(PROFILE_STORAGE_KEYS.standard);
+    const workRaw = localStorage.getItem(PROFILE_STORAGE_KEYS.work);
+    if (stdRaw || workRaw) {
+      let legacy: Partial<Record<ProfileId, ProfileState>> | null = null;
+      if (!stdRaw || !workRaw) {
+        const legacyRaw =
+          localStorage.getItem(PROFILES_STORAGE_KEY) ??
+          localStorage.getItem(LEGACY_PROFILES_KEY);
+        if (legacyRaw) legacy = JSON.parse(legacyRaw) as Partial<Record<ProfileId, ProfileState>>;
+      }
+      return applyOneTimeMigration({
+        standard: hydrateProfile(
+          stdRaw ? (JSON.parse(stdRaw) as ProfileState) : legacy?.standard,
+          'standard'
+        ),
+        work: hydrateProfile(
+          workRaw ? (JSON.parse(workRaw) as ProfileState) : legacy?.work,
+          'work'
+        ),
+      });
+    }
+
+    const raw =
+      localStorage.getItem(PROFILES_STORAGE_KEY) ??
+      localStorage.getItem(LEGACY_PROFILES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<ProfileId, ProfileState>>;
+      return applyOneTimeMigration({
+        standard: hydrateProfile(parsed.standard, 'standard'),
+        work: hydrateProfile(parsed.work, 'work'),
+      });
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return {
+    standard: createDefaultProfile('standard'),
+    work: createDefaultProfile('work'),
+  };
+}
+
+function loadInitialVaultEnvelope(): EncryptedEnvelope | null {
+  try {
+    const raw = localStorage.getItem(VAULT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EncryptedEnvelope;
+    if (parsed && parsed.ciphertext && parsed.salt && parsed.iv) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupt storage
+  }
+  return null;
+}
+
+function resolveTabTitle(url: string, fallback?: string): string {
+  const normalized = normalizeInternalUrl(url);
+  const internal = INTERNAL_PAGES.find((p) => p.url === normalized);
+  if (internal) return internal.title;
+  if (fallback) return fallback;
+  return extractDomain(normalized);
+}
+
+function canSleepTab(
+  tab: BrowserTab,
+  activeTabId: string,
+  eco: EcoSettings
+): boolean {
+  if (tab.id === activeTabId) return false;
+  if (tab.keepAwake) return false;
+  if (isInternalUrl(tab.url)) return false;
+  if (eco.keepPinnedAwake && tab.pinned) return false;
+  const domain = extractDomain(tab.url).toLowerCase();
+  if (eco.neverSleepDomains.some((d) => domain.includes(d.toLowerCase()))) {
+    return false;
+  }
+  return true;
+}
+
+export default function App() {
+  const launchOpts = useMemo<LaunchOptions>(() => readLaunchOptions(), []);
+  const isDetachedWindow = launchOpts.detached;
+
+  const [profiles, setProfiles] = useState<Record<ProfileId, ProfileState>>(() => {
+    const loaded = loadInitialProfiles();
+    if (launchOpts.initialUrl && !launchOpts.isPrivate) {
+      const targetPid: ProfileId = launchOpts.profile ?? 'standard';
+      const freshTab = createNewTab(normalizeInternalUrl(launchOpts.initialUrl), false);
+      freshTab.title = resolveTabTitle(freshTab.url);
+      if (launchOpts.detached) {
+        return {
+          ...loaded,
+          [targetPid]: {
+            ...loaded[targetPid],
+            tabs: [freshTab],
+            activeTabId: freshTab.id,
+          },
+        };
+      }
+      return {
+        ...loaded,
+        [targetPid]: {
+          ...loaded[targetPid],
+          tabs: [...loaded[targetPid].tabs, freshTab],
+          activeTabId: freshTab.id,
+        },
+      };
+    }
+    return loaded;
+  });
+  const [profileId, setProfileId] = useState<ProfileId>(() => {
+    if (launchOpts.profile) return launchOpts.profile;
+    try {
+      const saved = localStorage.getItem(ACTIVE_PROFILE_KEY);
+      return saved === 'work' ? 'work' : 'standard';
+    } catch {
+      return 'standard';
+    }
+  });
+
+  const lastSavedJsonRef = useRef<Record<ProfileId, string>>({
+    standard: '',
+    work: '',
+  });
+  const [windowNotice, setWindowNotice] = useState<string | null>(null);
+
+  // Private tabs exist strictly in memory and are wiped when exiting Private Mode
+  const [isPrivate, setIsPrivate] = useState<boolean>(launchOpts.isPrivate);
+  const [privateTabs, setPrivateTabs] = useState<BrowserTab[]>(() => {
+    if (!launchOpts.isPrivate) return [];
+    const tab = createNewTab(
+      launchOpts.initialUrl ? normalizeInternalUrl(launchOpts.initialUrl) : 'peak://newtab',
+      true
+    );
+    tab.title = resolveTabTitle(tab.url);
+    return [tab];
+  });
+  const [activePrivateTabId, setActivePrivateTabId] = useState<string>(() => '');
+  const [privateNotes, setPrivateNotes] = useState<SocialStatusNote[]>([]);
+
+  useEffect(() => {
+    if (isPrivate && !activePrivateTabId && privateTabs.length > 0) {
+      setActivePrivateTabId(privateTabs[0].id);
+    }
+  }, [isPrivate, activePrivateTabId, privateTabs]);
+
+  // Vault state (encrypted envelope in localStorage; plaintext + DEK in memory only)
+  const [vaultEnvelope, setVaultEnvelope] = useState<EncryptedEnvelope | null>(
+    loadInitialVaultEnvelope
+  );
+  const [vaultItems, setVaultItems] = useState<VaultItem[] | null>(null);
+  const [vaultDek, setVaultDek] = useState<Uint8Array | null>(null);
+  const [vaultLegacyPass, setVaultLegacyPass] = useState<string | null>(null);
+  const [vaultRecoveredMode, setVaultRecoveredMode] = useState(false);
+  const [vaultAutoLockMinutes, setVaultAutoLockMinutes] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(VAULT_AUTOLOCK_KEY));
+      return [0, 5, 15, 30].includes(saved) ? saved : 15;
+    } catch {
+      return 15;
+    }
+  });
+
+  // UI transient states
+  const [socialsOpen, setSocialsOpen] = useState(false);
+  const [splitViewOpen, setSplitViewOpen] = useState(false);
+  const [splitUrl, setSplitUrl] = useState('peak://bookmarks');
+  const [tourOpen, setTourOpen] = useState(false);
+  const [tourStep, setTourStep] = useState(0);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [addressFocusSignal, setAddressFocusSignal] = useState(0);
+  const [desktopBlockedCounts, setDesktopBlockedCounts] = useState<Record<string, number>>({});
+  const [permissionQueue, setPermissionQueue] = useState<PendingPermissionRequest[]>([]);
+  const [closedTabs, setClosedTabs] = useState<BrowserTab[]>([]);
+  const [zoomFactor, setZoomFactor] = useState<number>(1);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findSeq, setFindSeq] = useState(0);
+  const [findForward, setFindForward] = useState(true);
+  const [findMatches, setFindMatches] = useState<{ active: number; total: number }>({
+    active: 0,
+    total: 0,
+  });
+  const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
+  const [downloadsVisible, setDownloadsVisible] = useState(false);
+  const [pageContextMenu, setPageContextMenu] = useState<PageContextMenuPayload | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined' && window.matchMedia
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  );
+
+  const isDesktop =
+    typeof window !== 'undefined' && Boolean(window.peakDesktop?.isElectron);
+  const activePartition = isPrivate
+    ? 'incognito'
+    : profileId === 'work'
+    ? 'persist:work'
+    : 'persist:standard';
+  const activeProfile = profiles[profileId];
+  const wallpaper = useWallpaperState(activeProfile.theme, isPrivate);
+
+  // Track OS theme preference for "system" mode
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
+
+  // Persist each profile independently so simultaneous Work & Standard windows never overwrite each other
+  useEffect(() => {
+    if (isDetachedWindow) return;
+    const saveTimer = window.setTimeout(() => {
+    (['standard', 'work'] as ProfileId[]).forEach((pid) => {
+      try {
+        const serialized = JSON.stringify(profiles[pid]);
+        if (lastSavedJsonRef.current[pid] === '') {
+          // Initialize cache from disk on first render without clobbering the other window's profile
+          const existingDisk = localStorage.getItem(PROFILE_STORAGE_KEYS[pid]);
+          if (pid === profileId || !existingDisk) {
+            lastSavedJsonRef.current[pid] = serialized;
+            localStorage.setItem(PROFILE_STORAGE_KEYS[pid], serialized);
+          } else {
+            lastSavedJsonRef.current[pid] = existingDisk;
+          }
+          return;
+        }
+        if (serialized !== lastSavedJsonRef.current[pid]) {
+          lastSavedJsonRef.current[pid] = serialized;
+          localStorage.setItem(PROFILE_STORAGE_KEYS[pid], serialized);
+        }
+      } catch {
+        // storage quota exceeded
+      }
+    });
+    }, 400);
+    return () => window.clearTimeout(saveTimer);
+  }, [profiles, profileId, isDetachedWindow]);
+
+  // Live cross-window sync via native storage events (bookmarks, shield, theme, vault, other profile)
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === VAULT_STORAGE_KEY) {
+        setVaultEnvelope(loadInitialVaultEnvelope());
+        return;
+      }
+      if (!e.newValue) return;
+      const pid: ProfileId | null =
+        e.key === PROFILE_STORAGE_KEYS.standard
+          ? 'standard'
+          : e.key === PROFILE_STORAGE_KEYS.work
+          ? 'work'
+          : null;
+      if (!pid || e.newValue === lastSavedJsonRef.current[pid]) return;
+      try {
+        const incoming = hydrateProfile(JSON.parse(e.newValue) as ProfileState, pid);
+        lastSavedJsonRef.current[pid] = e.newValue;
+        setProfiles((prev) => {
+          const nextProfile =
+            pid !== profileId && !isDetachedWindow
+              ? incoming
+              : mergeSharedProfilePrefs(prev[pid], incoming);
+          return { ...prev, [pid]: nextProfile };
+        });
+      } catch {
+        // ignore corrupt external update
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [profileId, isDetachedWindow]);
+
+  // Keep OS window title clear across multiple monitors
+  useEffect(() => {
+    const label = isPrivate
+      ? 'Private'
+      : profileId === 'work'
+      ? 'Work'
+      : 'Standard';
+    document.title = `Peak (${label}) — Browser by FloresOps`;
+  }, [profileId, isPrivate]);
+
+  useEffect(() => {
+    if (isDetachedWindow || launchOpts.profile || launchOpts.isPrivate) return;
+    try {
+      localStorage.setItem(ACTIVE_PROFILE_KEY, profileId);
+    } catch {
+      // ignore
+    }
+  }, [profileId, isDetachedWindow, launchOpts.profile, launchOpts.isPrivate]);
+
+  const resolvedDark = useMemo(() => {
+    if (isPrivate) return true;
+    if (activeProfile.theme.mode === 'system') return systemDark;
+    return activeProfile.theme.mode === 'dark';
+  }, [isPrivate, activeProfile.theme.mode, systemDark]);
+
+  // Apply semantic theme attributes directly to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', resolvedDark);
+    root.setAttribute('data-theme', activeProfile.theme.palette);
+    root.setAttribute('data-corners', activeProfile.theme.corners);
+    root.setAttribute('data-private', isPrivate ? 'true' : 'false');
+  }, [resolvedDark, activeProfile.theme.palette, activeProfile.theme.corners, isPrivate]);
+
+  // Sync full Shield config (blocker, YouTube skipper, DoH, custom rules) to Electron
+  useEffect(() => {
+    window.peakDesktop?.syncShieldConfig({
+      enabled: activeProfile.shield.enabled,
+      youtubeSkipEnabled: activeProfile.shield.youtubeSkipEnabled,
+      dohEnabled: activeProfile.shield.dohEnabled,
+      customRules: activeProfile.shield.customRules.map((r) => ({
+        domain: r.domain,
+        type: r.type,
+        enabled: r.enabled,
+      })),
+    });
+  }, [activeProfile.shield]);
+
+  // Read initial real blocked count and subscribe to throttled push updates (zero polling)
+  useEffect(() => {
+    if (!window.peakDesktop?.isElectron) return;
+    let cancelled = false;
+    void window.peakDesktop.getBlockedCount(activePartition).then((count) => {
+      if (!cancelled) {
+        setDesktopBlockedCounts((prev) => ({ ...prev, [activePartition]: count }));
+      }
+    });
+    const unsubscribe = window.peakDesktop.onBlockedCountUpdated?.(({ partition, count }) => {
+      setDesktopBlockedCounts((prev) => ({ ...prev, [partition]: count }));
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [activePartition]);
+
+  // Sync saved site permissions for Standard & Work profiles to Electron (Private stays memory-only)
+  useEffect(() => {
+    const sync = window.peakDesktop?.syncSitePermissions;
+    if (!sync) return;
+    (['standard', 'work'] as ProfileId[]).forEach((pid) => {
+      const partition = pid === 'work' ? 'persist:work' : 'persist:standard';
+      const rules = (profiles[pid].sitePermissions ?? []).map((r) => ({
+        origin: r.origin,
+        permission: r.permission,
+        decision: r.decision,
+      }));
+      sync(partition, rules);
+    });
+  }, [profiles.standard.sitePermissions, profiles.work.sitePermissions]);
+
+  // Listen for real camera/mic/screen/location/notification permission prompts from Electron
+  useEffect(() => {
+    const offReq = window.peakDesktop?.onPermissionRequest?.((payload) => {
+      setPermissionQueue((prev) =>
+        prev.some((item) => item.requestId === payload.requestId)
+          ? prev
+          : [...prev, payload]
+      );
+    });
+    const offExp = window.peakDesktop?.onPermissionExpired?.((requestId) => {
+      setPermissionQueue((prev) => prev.filter((item) => item.requestId !== requestId));
+    });
+    return () => {
+      offReq?.();
+      offExp?.();
+    };
+  }, []);
+
+  // Listen for real Electron downloads
+  useEffect(() => {
+    const off = window.peakDesktop?.onDownloadUpdated?.((entry) => {
+      setDownloadsVisible(true);
+      setDownloads((prev) => {
+        const idx = prev.findIndex((d) => d.id === entry.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = entry;
+          return next;
+        }
+        return [entry, ...prev].slice(0, 10);
+      });
+    });
+    return () => off?.();
+  }, []);
+
+  const updateCurrentProfile = useCallback(
+    (updater: (prev: ProfileState) => ProfileState) => {
+      setProfiles((prev) => ({
+        ...prev,
+        [profileId]: updater(prev[profileId]),
+      }));
+    },
+    [profileId]
+  );
+
+  const currentTabs = isPrivate ? privateTabs : activeProfile.tabs;
+  const currentActiveTabId = isPrivate ? activePrivateTabId : activeProfile.activeTabId;
+  const activeTab =
+    currentTabs.find((t) => t.id === currentActiveTabId) ?? currentTabs[0] ?? createNewTab();
+
+  // Inverter-style idle tab sleep scheduler
+  useEffect(() => {
+    const eco = activeProfile.eco;
+    const interval = window.setInterval(() => {
+      const now = Date.now();
+      const timeoutMs = eco.idleTimeoutSeconds * 1000;
+
+      const sleepEligible = (tabs: BrowserTab[], activeId: string) => {
+        let changed = false;
+        const next = tabs.map((t) => {
+          if (
+            !t.sleeping &&
+            canSleepTab(t, activeId, eco) &&
+            now - t.lastVisited >= timeoutMs
+          ) {
+            changed = true;
+            return { ...t, sleeping: true, sleptAt: now };
+          }
+          return t;
+        });
+        return changed ? next : tabs;
+      };
+
+      if (isPrivate) {
+        setPrivateTabs((prev) => sleepEligible(prev, activePrivateTabId));
+      } else {
+        setProfiles((prev) => {
+          const prof = prev[profileId];
+          const nextTabs = sleepEligible(prof.tabs, prof.activeTabId);
+          if (nextTabs === prof.tabs) return prev;
+          return {
+            ...prev,
+            [profileId]: { ...prof, tabs: nextTabs },
+          };
+        });
+      }
+    }, 10000);
+
+    return () => window.clearInterval(interval);
+  }, [activeProfile.eco, isPrivate, activePrivateTabId, profileId]);
+
+  const sessionBlocked = isDesktop ? desktopBlockedCounts[activePartition] ?? 0 : 0;
+
+  const sleepingTabCount = useMemo(
+    () => currentTabs.filter((t) => t.sleeping).length,
+    [currentTabs]
+  );
+
+  const isCurrentBookmarked = useMemo(() => {
+    if (isInternalUrl(activeTab.url)) return false;
+    const key = normalizeUrlKey(activeTab.url);
+    return activeProfile.bookmarks.some((b) => normalizeUrlKey(b.url) === key);
+  }, [activeTab.url, activeProfile.bookmarks]);
+
+  // Tab Actions
+  const handleNewTab = useCallback(
+    (url: string = 'peak://newtab', explicitTitle?: string) => {
+      const normalized = normalizeInternalUrl(url);
+      const tab = createNewTab(normalized, isPrivate);
+      if (explicitTitle) tab.title = explicitTitle;
+      if (isPrivate) {
+        setPrivateTabs((prev) => [...prev, tab]);
+        setActivePrivateTabId(tab.id);
+      } else {
+        updateCurrentProfile((p) => ({
+          ...p,
+          tabs: [...p.tabs, tab],
+          activeTabId: tab.id,
+        }));
+      }
+      if (normalized === 'peak://newtab') {
+        setAddressFocusSignal((n) => n + 1);
+      }
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  // Focus address bar automatically when launching directly onto New Tab
+  useEffect(() => {
+    if (activeTab.url === 'peak://newtab') {
+      setAddressFocusSignal((n) => n + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleOpenInternalPage = useCallback(
+    (rawUrl: string) => {
+      if (rawUrl === 'peak://command-palette') {
+        setPaletteOpen(true);
+        return;
+      }
+      const normalized = normalizeInternalUrl(rawUrl);
+      const existing = currentTabs.find(
+        (t) => normalizeInternalUrl(t.url) === normalized
+      );
+      if (existing) {
+        if (existing.id !== activeTab.id) {
+          const wake = (tabs: BrowserTab[]) =>
+            tabs.map((t) =>
+              t.id === existing.id
+                ? { ...t, sleeping: false, sleptAt: undefined, lastVisited: Date.now() }
+                : t
+            );
+          if (isPrivate) {
+            setPrivateTabs(wake);
+            setActivePrivateTabId(existing.id);
+          } else {
+            updateCurrentProfile((p) => ({
+              ...p,
+              tabs: wake(p.tabs),
+              activeTabId: existing.id,
+            }));
+          }
+        }
+        return;
+      }
+      if (activeTab.url === 'peak://newtab') {
+        // Replace empty new tab in place (no wasted duplicate blank tab)
+        const title = resolveTabTitle(normalized);
+        const replaceNewTab = (tabs: BrowserTab[]) =>
+          tabs.map((t) =>
+            t.id === activeTab.id
+              ? { ...t, url: normalized, title, history: [normalized], historyIndex: 0, lastVisited: Date.now() }
+              : t
+          );
+        if (isPrivate) setPrivateTabs(replaceNewTab);
+        else updateCurrentProfile((p) => ({ ...p, tabs: replaceNewTab(p.tabs) }));
+        return;
+      }
+      handleNewTab(normalized);
+    },
+    [currentTabs, activeTab.id, activeTab.url, isPrivate, handleNewTab, updateCurrentProfile]
+  );
+
+  // Open target=_blank links inside Peak Desktop websites as new Peak tabs
+  useEffect(() => {
+    if (!window.peakDesktop?.onOpenNewTab) return;
+    return window.peakDesktop.onOpenNewTab((url) => {
+      handleNewTab(url);
+    });
+  }, [handleNewTab]);
+
+// Listen for webview right-click context menu & Ctrl+J from Electron
+  useEffect(() => {
+    const offCtx = window.peakDesktop?.onPageContextMenu?.((payload) => {
+      setPageContextMenu(payload);
+    });
+    const offPage = window.peakDesktop?.onOpenInternalPage?.((url) => {
+      handleOpenInternalPage(url);
+    });
+    return () => {
+      offCtx?.();
+      offPage?.();
+    };
+  }, [handleOpenInternalPage]);
+
+  const handleSelectTab = useCallback(
+    (id: string) => {
+      const wakeAndTouch = (tabs: BrowserTab[]) =>
+        tabs.map((t) =>
+          t.id === id
+            ? { ...t, sleeping: false, sleptAt: undefined, lastVisited: Date.now() }
+            : t
+        );
+      if (isPrivate) {
+        setPrivateTabs(wakeAndTouch);
+        setActivePrivateTabId(id);
+      } else {
+        updateCurrentProfile((p) => ({
+          ...p,
+          tabs: wakeAndTouch(p.tabs),
+          activeTabId: id,
+        }));
+      }
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleCloseTab = useCallback(
+    (id: string) => {
+      if (isPrivate) {
+        setPrivateTabs((prev) => {
+          if (prev.length <= 1) return prev;
+          const idx = prev.findIndex((t) => t.id === id);
+          const next = prev.filter((t) => t.id !== id);
+          if (id === activePrivateTabId) {
+            const target = next[Math.max(0, idx - 1)];
+            setActivePrivateTabId(target.id);
+          }
+          return next;
+        });
+      } else {
+        const closing = activeProfile.tabs.find((t) => t.id === id);
+        if (closing && activeProfile.tabs.length > 1) {
+          setClosedTabs((stack) => [closing, ...stack].slice(0, 15));
+        }
+        updateCurrentProfile((p) => {
+          if (p.tabs.length <= 1) return p;
+          const idx = p.tabs.findIndex((t) => t.id === id);
+          const next = p.tabs.filter((t) => t.id !== id);
+          const nextActive =
+            id === p.activeTabId ? next[Math.max(0, idx - 1)].id : p.activeTabId;
+          return {
+            ...p,
+            tabs: next.map((t) =>
+              t.id === nextActive ? { ...t, sleeping: false, lastVisited: Date.now() } : t
+            ),
+            activeTabId: nextActive,
+          };
+        });
+      }
+    },
+    [isPrivate, activePrivateTabId, activeProfile.tabs, updateCurrentProfile]
+  );
+
+  const handleDuplicateTab = useCallback(
+    (tabId: string) => {
+      const insertCopy = (tabs: BrowserTab[]) => {
+        const idx = tabs.findIndex((t) => t.id === tabId);
+        if (idx < 0) return { tabs, nextId: '' };
+        const src = tabs[idx];
+        const copy: BrowserTab = {
+          ...src,
+          id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          history: [...src.history],
+          pinned: false,
+          sleeping: false,
+          sleptAt: undefined,
+          lastVisited: Date.now(),
+        };
+        const next = [...tabs];
+        next.splice(idx + 1, 0, copy);
+        return { tabs: next, nextId: copy.id };
+      };
+      if (isPrivate) {
+        setPrivateTabs((prev) => {
+          const { tabs, nextId } = insertCopy(prev);
+          if (nextId) setActivePrivateTabId(nextId);
+          return tabs;
+        });
+      } else {
+        updateCurrentProfile((p) => {
+          const { tabs, nextId } = insertCopy(p.tabs);
+          return nextId ? { ...p, tabs, activeTabId: nextId } : p;
+        });
+      }
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleReopenClosedTab = useCallback(() => {
+    setClosedTabs((stack) => {
+      if (stack.length === 0) return stack;
+      const [latest, ...rest] = stack;
+      const restored: BrowserTab = {
+        ...latest,
+        id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        sleeping: false,
+        sleptAt: undefined,
+        lastVisited: Date.now(),
+      };
+      updateCurrentProfile((p) => ({
+        ...p,
+        tabs: [...p.tabs, restored],
+        activeTabId: restored.id,
+      }));
+      return rest;
+    });
+  }, [updateCurrentProfile]);
+
+  const handleSplitWithTab = useCallback(
+    (leftTabId: string, rightTabId: string) => {
+      const rightTab = currentTabs.find((t) => t.id === rightTabId);
+      if (!rightTab) return;
+      handleSelectTab(leftTabId);
+      setSplitUrl(rightTab.url);
+      setSplitViewOpen(true);
+    },
+    [currentTabs, handleSelectTab]
+  );
+
+  const handleSleepAllIdle = useCallback(() => {
+    const now = Date.now();
+    const sleepAll = (tabs: BrowserTab[], activeId: string) =>
+      tabs.map((t) =>
+        canSleepTab(t, activeId, activeProfile.eco)
+          ? { ...t, sleeping: true, sleptAt: now }
+          : t
+      );
+    if (isPrivate) {
+      setPrivateTabs((prev) => sleepAll(prev, activePrivateTabId));
+    } else {
+      updateCurrentProfile((p) => ({
+        ...p,
+        tabs: sleepAll(p.tabs, p.activeTabId),
+      }));
+    }
+  }, [activeProfile.eco, isPrivate, activePrivateTabId, updateCurrentProfile]);
+
+  const handleWakeAllTabs = useCallback(() => {
+    const now = Date.now();
+    const wakeAll = (tabs: BrowserTab[]) =>
+      tabs.map((t) =>
+        t.sleeping ? { ...t, sleeping: false, sleptAt: undefined, lastVisited: now } : t
+      );
+    if (isPrivate) {
+      setPrivateTabs(wakeAll);
+    } else {
+      updateCurrentProfile((p) => ({
+        ...p,
+        tabs: wakeAll(p.tabs),
+      }));
+    }
+  }, [isPrivate, updateCurrentProfile]);
+
+  const handleBulkTabSleepAction = useCallback(
+    (tabIds: string[], action: 'sleep' | 'wake' | 'keep-awake' | 'auto-sleep') => {
+      const idSet = new Set(tabIds);
+      const now = Date.now();
+      const apply = (tabs: BrowserTab[], activeId: string) =>
+        tabs.map((t) => {
+          if (!idSet.has(t.id) || isInternalUrl(t.url)) return t;
+          if (action === 'sleep') {
+            if (t.id === activeId || t.keepAwake) return t;
+            return { ...t, sleeping: true, sleptAt: now };
+          }
+          if (action === 'wake') {
+            return { ...t, sleeping: false, sleptAt: undefined, lastVisited: now };
+          }
+          if (action === 'keep-awake') {
+            return {
+              ...t,
+              keepAwake: true,
+              sleeping: false,
+              sleptAt: undefined,
+              lastVisited: now,
+            };
+          }
+          // auto-sleep
+          return { ...t, keepAwake: false };
+        });
+      if (isPrivate) {
+        setPrivateTabs((prev) => apply(prev, activePrivateTabId));
+      } else {
+        updateCurrentProfile((p) => ({
+          ...p,
+          tabs: apply(p.tabs, p.activeTabId),
+        }));
+      }
+    },
+    [isPrivate, activePrivateTabId, updateCurrentProfile]
+  );
+
+  const handleReorderTab = useCallback(
+    (fromId: string, toId: string) => {
+      if (fromId === toId) return;
+      const move = (tabs: BrowserTab[]) => {
+        const from = tabs.findIndex((t) => t.id === fromId);
+        const to = tabs.findIndex((t) => t.id === toId);
+        if (from < 0 || to < 0) return tabs;
+        const next = tabs.slice();
+        const [item] = next.splice(from, 1);
+        next.splice(to, 0, item);
+        return next;
+      };
+      if (isPrivate) setPrivateTabs(move);
+      else updateCurrentProfile((p) => ({ ...p, tabs: move(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleToggleTabSleep = useCallback(
+    (tabId: string) => {
+      const toggle = (tabs: BrowserTab[]) =>
+        tabs.map((t) =>
+          t.id === tabId && !t.keepAwake
+            ? {
+                ...t,
+                sleeping: !t.sleeping,
+                sleptAt: !t.sleeping ? Date.now() : undefined,
+                lastVisited: t.sleeping ? Date.now() : t.lastVisited,
+              }
+            : t
+        );
+      if (isPrivate) setPrivateTabs(toggle);
+      else updateCurrentProfile((p) => ({ ...p, tabs: toggle(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleToggleTabKeepAwake = useCallback(
+    (tabId: string) => {
+      const toggle = (tabs: BrowserTab[]) =>
+        tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const nextKeepAwake = !t.keepAwake;
+          return {
+            ...t,
+            keepAwake: nextKeepAwake,
+            sleeping: nextKeepAwake ? false : t.sleeping,
+            sleptAt: nextKeepAwake ? undefined : t.sleptAt,
+            lastVisited: nextKeepAwake ? Date.now() : t.lastVisited,
+          };
+        });
+      if (isPrivate) setPrivateTabs(toggle);
+      else updateCurrentProfile((p) => ({ ...p, tabs: toggle(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const showWindowUnavailableNotice = useCallback(() => {
+    setWindowNotice(
+      'Separate browser windows are available in Peak Desktop (.exe). Install Peak Desktop on Windows to drag Work, Standard, or individual tabs onto different monitors.'
+    );
+    window.setTimeout(() => setWindowNotice(null), 4500);
+  }, []);
+
+  const handleNewWindow = useCallback(() => {
+    if (window.peakDesktop?.openNewWindow) {
+      void window.peakDesktop.openNewWindow({
+        profile: profileId,
+        isPrivate,
+      });
+    } else {
+      showWindowUnavailableNotice();
+    }
+  }, [profileId, isPrivate, showWindowUnavailableNotice]);
+
+  const handleOpenProfileWindow = useCallback(
+    (targetProfile: ProfileId) => {
+      if (window.peakDesktop?.openNewWindow) {
+        void window.peakDesktop.openNewWindow({ profile: targetProfile });
+      } else {
+        showWindowUnavailableNotice();
+      }
+    },
+    [showWindowUnavailableNotice]
+  );
+
+  const handleNewPrivateWindow = useCallback(() => {
+    if (window.peakDesktop?.openNewWindow) {
+      void window.peakDesktop.openNewWindow({ isPrivate: true });
+    } else {
+      showWindowUnavailableNotice();
+    }
+  }, [showWindowUnavailableNotice]);
+
+  const handleMoveTabToNewWindow = useCallback(
+    (tabId: string) => {
+      const target = currentTabs.find((t) => t.id === tabId);
+      if (!target) return;
+      if (!window.peakDesktop?.openNewWindow) {
+        showWindowUnavailableNotice();
+        return;
+      }
+      void window.peakDesktop
+        .openNewWindow({
+          profile: profileId,
+          isPrivate,
+          initialUrl: target.url,
+          detached: true,
+        })
+        .then((ok) => {
+          if (ok && currentTabs.length > 1) {
+            handleCloseTab(tabId);
+          }
+        });
+    },
+    [currentTabs, profileId, isPrivate, handleCloseTab, showWindowUnavailableNotice]
+  );
+
+  const handleToggleTabPin = useCallback(
+    (tabId: string) => {
+      const toggle = (tabs: BrowserTab[]) =>
+        tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                pinned: !t.pinned,
+                sleeping: !t.pinned ? false : t.sleeping,
+              }
+            : t
+        );
+      if (isPrivate) setPrivateTabs(toggle);
+      else updateCurrentProfile((p) => ({ ...p, tabs: toggle(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleNavigate = useCallback(
+    (rawUrl: string, explicitTitle?: string) => {
+      const url = normalizeInternalUrl(rawUrl);
+      const title = resolveTabTitle(url, explicitTitle);
+
+      const updateTabList = (tabs: BrowserTab[], targetId: string) =>
+        tabs.map((t) => {
+          if (t.id !== targetId) return t;
+          const trimmedHistory = t.history.slice(0, t.historyIndex + 1);
+          const nextHistory =
+            trimmedHistory[trimmedHistory.length - 1] === url
+              ? trimmedHistory
+              : [...trimmedHistory, url];
+          return {
+            ...t,
+            url,
+            title,
+            sleeping: false,
+            sleptAt: undefined,
+            history: nextHistory,
+            historyIndex: nextHistory.length - 1,
+            lastVisited: Date.now(),
+          };
+        });
+
+      if (isPrivate) {
+        setPrivateTabs((prev) => updateTabList(prev, activeTab.id));
+      } else {
+        updateCurrentProfile((p) => ({
+          ...p,
+          tabs: updateTabList(p.tabs, activeTab.id),
+          recentUrls: isInternalUrl(url)
+            ? p.recentUrls
+            : [{ url, title, visitedAt: Date.now() }, ...p.recentUrls].slice(0, 20),
+        }));
+      }
+    },
+    [isPrivate, activeTab.id, updateCurrentProfile]
+  );
+
+  const handleBack = useCallback(() => {
+    const moveBack = (tabs: BrowserTab[]) =>
+      tabs.map((t) => {
+        if (t.id !== activeTab.id || t.historyIndex <= 0) return t;
+        const nextIdx = t.historyIndex - 1;
+        const nextUrl = t.history[nextIdx];
+        return {
+          ...t,
+          historyIndex: nextIdx,
+          url: nextUrl,
+          title: resolveTabTitle(nextUrl),
+          sleeping: false,
+          lastVisited: Date.now(),
+        };
+      });
+    if (isPrivate) setPrivateTabs(moveBack);
+    else updateCurrentProfile((p) => ({ ...p, tabs: moveBack(p.tabs) }));
+  }, [isPrivate, activeTab.id, updateCurrentProfile]);
+
+  const handleForward = useCallback(() => {
+    const moveFwd = (tabs: BrowserTab[]) =>
+      tabs.map((t) => {
+        if (t.id !== activeTab.id || t.historyIndex >= t.history.length - 1) return t;
+        const nextIdx = t.historyIndex + 1;
+        const nextUrl = t.history[nextIdx];
+        return {
+          ...t,
+          historyIndex: nextIdx,
+          url: nextUrl,
+          title: resolveTabTitle(nextUrl),
+          sleeping: false,
+          lastVisited: Date.now(),
+        };
+      });
+    if (isPrivate) setPrivateTabs(moveFwd);
+    else updateCurrentProfile((p) => ({ ...p, tabs: moveFwd(p.tabs) }));
+  }, [isPrivate, activeTab.id, updateCurrentProfile]);
+
+  const buildPaletteItems = (): PaletteItem[] => {
+    const items: PaletteItem[] = [
+      { id: 'a-newtab', group: 'Actions', label: 'New tab', hint: 'Ctrl+T', run: () => handleNewTab('peak://newtab') },
+      { id: 'a-newwin', group: 'Actions', label: 'New window', hint: 'Ctrl+N', run: () => handleNewWindow() },
+      { id: 'a-private', group: 'Actions', label: 'New private window', hint: 'Ctrl+Shift+N', run: () => handleNewPrivateWindow() },
+      { id: 'a-reopen', group: 'Actions', label: 'Reopen closed tab', hint: 'Ctrl+Shift+T', run: () => handleReopenClosedTab() },
+      { id: 'a-find', group: 'Actions', label: 'Find in page', hint: 'Ctrl+F', run: () => setFindOpen(true) },
+      {
+        id: 'a-bar',
+        group: 'Actions',
+        label: 'Toggle bookmarks bar',
+        hint: 'Ctrl+Shift+B',
+        run: () => handleUpdateTheme({ showBookmarksBar: !activeProfile.theme.showBookmarksBar }),
+      },
+      {
+        id: 'a-layout',
+        group: 'Actions',
+        label: activeProfile.theme.tabLayout === 'vertical' ? 'Switch to top tabs' : 'Switch to side tabs',
+        run: () =>
+          handleUpdateTheme({
+            tabLayout: activeProfile.theme.tabLayout === 'vertical' ? 'horizontal' : 'vertical',
+          }),
+      },
+      { id: 'a-split', group: 'Actions', label: 'Toggle split view', run: () => setSplitViewOpen((v) => !v) },
+    ];
+    for (const p of INTERNAL_PAGES) {
+      items.push({ id: `p-${p.url}`, group: 'Pages', label: p.title, hint: p.subtitle, run: () => handleOpenInternalPage(p.url) });
+    }
+    for (const t of currentTabs) {
+      items.push({
+        id: `t-${t.id}`,
+        group: 'Tabs',
+        label: t.title || t.url,
+        hint: isInternalUrl(t.url) ? 'Open tab' : `Open tab · ${extractDomain(t.url)}`,
+        run: () => handleSelectTab(t.id),
+      });
+    }
+    for (const b of activeProfile.bookmarks) {
+      items.push({ id: `b-${b.id}`, group: 'Bookmarks', label: b.title, hint: b.url, run: () => handleNewTab(b.url) });
+    }
+    if (!isPrivate) {
+      const seen = new Set<string>();
+      for (const h of getHistory(profileId).slice(0, 400)) {
+        if (seen.has(h.url)) continue;
+        seen.add(h.url);
+        items.push({ id: `h-${h.url}`, group: 'History', label: h.title || extractDomain(h.url), hint: h.url, run: () => handleNewTab(h.url) });
+      }
+    }
+    return items;
+  };
+
+  const handleWebviewUpdate = useCallback(
+    (
+      tabId: string,
+      patch: { url?: string; title?: string; favicon?: string }
+    ) => {
+      if (!isPrivate) recordNavigation(profileId, tabId, patch);
+      const updateTab = (t: BrowserTab) => {
+        if (t.id !== tabId) return t;
+        const nextUrl = patch.url ?? t.url;
+        const nextTitle = patch.title ?? t.title;
+        const nextFavicon = patch.favicon ?? t.favicon;
+        if (nextUrl === t.url && nextTitle === t.title && nextFavicon === t.favicon) {
+          return t;
+        }
+        let history = t.history;
+        let historyIndex = t.historyIndex;
+        if (patch.url && patch.url !== t.url) {
+          const trimmed = t.history.slice(0, t.historyIndex + 1);
+          history =
+            trimmed[trimmed.length - 1] === patch.url
+              ? trimmed
+              : [...trimmed, patch.url].slice(-30);
+          historyIndex = history.length - 1;
+        }
+        return {
+          ...t,
+          url: nextUrl,
+          title: nextTitle,
+          favicon: nextFavicon,
+          history,
+          historyIndex,
+        };
+      };
+
+      if (isPrivate) {
+        setPrivateTabs((prev) => prev.map(updateTab));
+      } else {
+        updateCurrentProfile((p) => {
+          const nextTabs = p.tabs.map(updateTab);
+          let nextBookmarks = p.bookmarks;
+          if (patch.favicon) {
+            const targetTab = nextTabs.find((t) => t.id === tabId);
+            const domain = targetTab ? extractDomain(targetTab.url).toLowerCase() : '';
+            if (domain) {
+              nextBookmarks = p.bookmarks.map((b) =>
+                extractDomain(b.url).toLowerCase() === domain && b.favicon !== patch.favicon
+                  ? { ...b, favicon: patch.favicon }
+                  : b
+              );
+            }
+          }
+          return { ...p, tabs: nextTabs, bookmarks: nextBookmarks };
+        });
+      }
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleSetTabGroup = useCallback(
+    (tabId: string, group: TabGroupId | undefined) => {
+      const apply = (tabs: BrowserTab[]) =>
+        tabs.map((t) => (t.id === tabId ? { ...t, group } : t));
+      if (isPrivate) setPrivateTabs(apply);
+      else updateCurrentProfile((p) => ({ ...p, tabs: apply(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleCycleTabGroup = useCallback(
+    (tabId: string) => {
+      const order: (TabGroupId | undefined)[] = [
+        undefined,
+        'work',
+        'media',
+        'shopping',
+        'social',
+      ];
+      const cycle = (tabs: BrowserTab[]) =>
+        tabs.map((t) => {
+          if (t.id !== tabId) return t;
+          const idx = order.indexOf(t.group);
+          const nextGroup = order[(idx + 1) % order.length];
+          return { ...t, group: nextGroup };
+        });
+      if (isPrivate) setPrivateTabs(cycle);
+      else updateCurrentProfile((p) => ({ ...p, tabs: cycle(p.tabs) }));
+    },
+    [isPrivate, updateCurrentProfile]
+  );
+
+  const handleTogglePrivate = useCallback(() => {
+    setIsPrivate((prev) => {
+      if (!prev) {
+        const freshTab = createNewTab('peak://newtab', true);
+        setPrivateTabs([freshTab]);
+        setActivePrivateTabId(freshTab.id);
+        setPrivateNotes([]);
+        return true;
+      } else {
+        setPrivateTabs([]);
+        setActivePrivateTabId('');
+        setPrivateNotes([]);
+        void window.peakDesktop?.clearPrivateSession();
+        return false;
+      }
+    });
+  }, []);
+
+  const handleSwitchProfile = useCallback(
+    (next: ProfileId) => {
+      if (isPrivate) {
+        setIsPrivate(false);
+        setPrivateTabs([]);
+        setActivePrivateTabId('');
+        setPrivateNotes([]);
+      }
+      setProfileId(next);
+    },
+    [isPrivate]
+  );
+
+  // Global Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F5') {
+        e.preventDefault();
+        setReloadKey((k) => k + 1);
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleBack();
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleForward();
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 'k' && !e.altKey) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      } else if (key === 'l') {
+        e.preventDefault();
+        setAddressFocusSignal((n) => n + 1);
+      } else if (key === 'r' && !e.shiftKey) {
+        e.preventDefault();
+        setReloadKey((k) => k + 1);
+      } else if (key === 'h' && !e.shiftKey) {
+        e.preventDefault();
+        handleOpenInternalPage('peak://history');
+      } else if (key === 'j' && !e.shiftKey) {
+        e.preventDefault();
+        handleOpenInternalPage('peak://downloads');
+      } else if (key === 'f' && !e.shiftKey) {
+        e.preventDefault();
+        setFindOpen(true);
+      } else if (key === 't' && e.shiftKey) {
+        e.preventDefault();
+        handleReopenClosedTab();
+      } else if (key === 'n' && e.shiftKey) {
+        e.preventDefault();
+        handleNewPrivateWindow();
+      } else if (key === 'n' && !e.shiftKey) {
+        e.preventDefault();
+        handleNewWindow();
+      } else if (key === 't' && !e.shiftKey) {
+        e.preventDefault();
+        handleNewTab('peak://newtab');
+      } else if (key === 'w' && !e.shiftKey) {
+        if (currentTabs.length > 1) {
+          e.preventDefault();
+          handleCloseTab(activeTab.id);
+        }
+      } else if (key === 'p' && e.shiftKey) {
+        e.preventDefault();
+        handleTogglePrivate();
+      } else if (key === 's' && e.shiftKey) {
+        e.preventDefault();
+        setSocialsOpen((v) => !v);
+      } else if (key === 'b' && e.shiftKey) {
+        e.preventDefault();
+        updateCurrentProfile((p) => ({
+          ...p,
+          theme: { ...p.theme, showBookmarksBar: !p.theme.showBookmarksBar },
+        }));
+      } else if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        setZoomFactor((z) => Math.min(2.5, Number((z + 0.1).toFixed(2))));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setZoomFactor((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoomFactor(1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleNewTab,
+    handleCloseTab,
+    handleReopenClosedTab,
+    handleNewWindow,
+    handleNewPrivateWindow,
+    handleTogglePrivate,
+    updateCurrentProfile,
+    currentTabs.length,
+    activeTab.id,
+  ]);
+
+  // Bookmark handlers
+  const handleToggleBookmarkCurrent = () => {
+    if (isInternalUrl(activeTab.url)) return;
+    const key = normalizeUrlKey(activeTab.url);
+    updateCurrentProfile((p) => {
+      const exists = p.bookmarks.find((b) => normalizeUrlKey(b.url) === key);
+      if (exists) {
+        return { ...p, bookmarks: p.bookmarks.filter((b) => b.id !== exists.id) };
+      }
+      const next: BookmarkItem = {
+        id: `bm-${Date.now()}`,
+        title: activeTab.title || extractDomain(activeTab.url),
+        url: activeTab.url,
+        category: classifyBookmark(activeTab.url, activeTab.title),
+        pinnedToBar: true,
+        favicon: activeTab.favicon,
+        addedAt: Date.now(),
+      };
+      return { ...p, bookmarks: [next, ...p.bookmarks] };
+    });
+  };
+
+  const handleAddCurrentToBar = () => {
+    if (isInternalUrl(activeTab.url)) return;
+    const key = normalizeUrlKey(activeTab.url);
+    updateCurrentProfile((p) => {
+      const exists = p.bookmarks.find((b) => normalizeUrlKey(b.url) === key);
+      if (exists) {
+        return {
+          ...p,
+          bookmarks: p.bookmarks.map((b) => (b.id === exists.id ? { ...b, pinnedToBar: true } : b)),
+        };
+      }
+      const next: BookmarkItem = {
+        id: `bm-${Date.now()}`,
+        title: activeTab.title || extractDomain(activeTab.url),
+        url: activeTab.url,
+        category: classifyBookmark(activeTab.url, activeTab.title),
+        pinnedToBar: true,
+        favicon: activeTab.favicon,
+        addedAt: Date.now(),
+      };
+      return { ...p, bookmarks: [next, ...p.bookmarks] };
+    });
+  };
+
+  const handleAddBookmark = (item: Omit<BookmarkItem, 'id' | 'addedAt'>) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      bookmarks: [
+        { ...item, id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, addedAt: Date.now() },
+        ...p.bookmarks,
+      ],
+    }));
+  };
+
+  const handleUpdateBookmark = (id: string, patch: Partial<BookmarkItem>) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      bookmarks: p.bookmarks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+    }));
+  };
+
+  const handleDeleteBookmark = (id: string) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      bookmarks: p.bookmarks.filter((b) => b.id !== id),
+    }));
+  };
+
+  // Shield handlers
+  const handleToggleShield = () => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: { ...p.shield, enabled: !p.shield.enabled },
+    }));
+  };
+
+  const handleToggleYoutubeSkip = () => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: { ...p.shield, youtubeSkipEnabled: !p.shield.youtubeSkipEnabled },
+    }));
+  };
+
+  const handleToggleDoh = () => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: { ...p.shield, dohEnabled: !p.shield.dohEnabled },
+    }));
+  };
+
+  const handleAddRule = (domain: string, type: CustomFilterRule['type']) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: {
+        ...p.shield,
+        customRules: [
+          { id: `rule-${Date.now()}`, domain, type, enabled: true, addedAt: Date.now() },
+          ...p.shield.customRules,
+        ],
+      },
+    }));
+  };
+
+  const handleToggleRule = (id: string) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: {
+        ...p.shield,
+        customRules: p.shield.customRules.map((r) =>
+          r.id === id ? { ...r, enabled: !r.enabled } : r
+        ),
+      },
+    }));
+  };
+
+  const handleDeleteRule = (id: string) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      shield: {
+        ...p.shield,
+        customRules: p.shield.customRules.filter((r) => r.id !== id),
+      },
+    }));
+  };
+
+  // Site Permission handlers
+  const handleRespondPermission = (
+    requestId: string,
+    decision: SitePermissionDecision
+  ) => {
+    const req = permissionQueue.find((r) => r.requestId === requestId);
+    setPermissionQueue((prev) => prev.filter((r) => r.requestId !== requestId));
+    window.peakDesktop?.respondToPermission?.(requestId, decision);
+
+    if (
+      req &&
+      req.partition !== 'incognito' &&
+      (decision === 'allow-always' || decision === 'block-always')
+    ) {
+      const targetProfile: ProfileId =
+        req.partition === 'persist:work' ? 'work' : 'standard';
+      const permKeys: SitePermissionKey[] =
+        req.permission === 'camera-microphone'
+          ? ['camera', 'microphone']
+          : [req.permission];
+      const savedDecision: 'allow' | 'block' =
+        decision === 'allow-always' ? 'allow' : 'block';
+      const now = Date.now();
+      setProfiles((prev) => {
+        const prof = prev[targetProfile];
+        const existing = (prof.sitePermissions ?? []).filter(
+          (rule) =>
+            !(rule.origin === req.origin && permKeys.includes(rule.permission))
+        );
+        const added: SitePermissionRule[] = permKeys.map((permission) => ({
+          id: `perm-${now}-${permission}-${Math.random().toString(36).slice(2, 5)}`,
+          origin: req.origin,
+          permission,
+          decision: savedDecision,
+          updatedAt: now,
+        }));
+        return {
+          ...prev,
+          [targetProfile]: {
+            ...prof,
+            sitePermissions: [...added, ...existing],
+          },
+        };
+      });
+    }
+  };
+
+  const handleToggleSitePermission = (id: string) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      sitePermissions: (p.sitePermissions ?? []).map((rule) =>
+        rule.id === id
+          ? {
+              ...rule,
+              decision: rule.decision === 'allow' ? 'block' : 'allow',
+              updatedAt: Date.now(),
+            }
+          : rule
+      ),
+    }));
+  };
+
+  const handleRemoveSitePermission = (id: string) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      sitePermissions: (p.sitePermissions ?? []).filter((rule) => rule.id !== id),
+    }));
+  };
+
+  // Eco & Theme handlers
+
+  const handleUpdateEco = (patch: Partial<EcoSettings>) => {
+    updateCurrentProfile((p) => ({ ...p, eco: { ...p.eco, ...patch } }));
+  };
+
+  const handleUpdateTheme = (patch: Partial<ThemePreferences>) => {
+    updateCurrentProfile((p) => ({ ...p, theme: { ...p.theme, ...patch } }));
+  };
+
+  // Socials handlers
+  const handleUpdateSocial = (id: SocialPlatformId, patch: Partial<SocialAccount>) => {
+    updateCurrentProfile((p) => ({
+      ...p,
+      socials: p.socials.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    }));
+  };
+
+  const handleAddSocialNote = (note: Omit<SocialStatusNote, 'id' | 'timestamp'>) => {
+    const entry: SocialStatusNote = {
+      ...note,
+      id: `sn-${Date.now()}`,
+      timestamp: Date.now(),
+    };
+    if (isPrivate) {
+      setPrivateNotes((prev) => [entry, ...prev]);
+    } else {
+      updateCurrentProfile((p) => ({ ...p, socialNotes: [entry, ...p.socialNotes] }));
+    }
+  };
+
+  const handleDeleteSocialNote = (id: string) => {
+    if (isPrivate) {
+      setPrivateNotes((prev) => prev.filter((n) => n.id !== id));
+    } else {
+      updateCurrentProfile((p) => ({
+        ...p,
+        socialNotes: p.socialNotes.filter((n) => n.id !== id),
+      }));
+    }
+  };
+
+  // Vault handlers
+  const handleSaveVaultEnvelope = useCallback((envelope: EncryptedEnvelope) => {
+    setVaultEnvelope(envelope);
+    try {
+      localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(envelope));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleLockVault = useCallback(() => {
+    setVaultItems(null);
+    setVaultDek(null);
+    setVaultLegacyPass(null);
+    setVaultRecoveredMode(false);
+  }, []);
+
+  const handleUnlockVault = (
+    items: VaultItem[],
+    nextEnvelope: EncryptedEnvelope,
+    dekBytes: Uint8Array,
+    recovered: boolean,
+    legacyPassphrase?: string
+  ) => {
+    setVaultEnvelope(nextEnvelope);
+    setVaultItems(items);
+    setVaultDek(dekBytes);
+    setVaultRecoveredMode(recovered);
+    setVaultLegacyPass(legacyPassphrase ?? null);
+  };
+
+  const handleChangeVaultAutoLock = (mins: number) => {
+    setVaultAutoLockMinutes(mins);
+    try {
+      localStorage.setItem(VAULT_AUTOLOCK_KEY, String(mins));
+    } catch {
+      // ignore
+    }
+  };
+
+  // Auto-lock Vault after inactivity when unlocked
+  useEffect(() => {
+    if (vaultItems === null || vaultAutoLockMinutes <= 0) return;
+    let timer = 0;
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        handleLockVault();
+      }, vaultAutoLockMinutes * 60 * 1000);
+    };
+    const events: (keyof WindowEventMap)[] = ['pointerdown', 'keydown', 'mousemove'];
+    events.forEach((ev) => window.addEventListener(ev, resetTimer, { passive: true }));
+    resetTimer();
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+  }, [vaultItems, vaultAutoLockMinutes, handleLockVault]);
+
+  const handleUpdateVaultItems = async (items: VaultItem[]) => {
+    if (!vaultEnvelope || !vaultDek) return;
+    setVaultItems(items);
+    if (vaultEnvelope.version === 2 && vaultEnvelope.passphraseSlot) {
+      const nextEnvelope = await reencryptVaultWithDek(vaultEnvelope, items, vaultDek);
+      handleSaveVaultEnvelope(nextEnvelope);
+    } else if (vaultLegacyPass) {
+      // Safely migrate legacy v1 envelope into v2 when saving edits
+      const upgraded = await changeVaultPassphrase(
+        vaultEnvelope,
+        items,
+        vaultDek,
+        vaultLegacyPass
+      );
+      handleSaveVaultEnvelope(upgraded);
+    }
+  };
+
+  const handleResetVault = () => {
+    setVaultEnvelope(null);
+    handleLockVault();
+    try {
+      localStorage.removeItem(VAULT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleResetWorkspace = () => {
+    const fresh = {
+      standard: createDefaultProfile('standard'),
+      work: createDefaultProfile('work'),
+    };
+    setProfiles(fresh);
+    setProfileId('standard');
+    setIsPrivate(false);
+    setPrivateTabs([]);
+    setActivePrivateTabId('');
+    setPrivateNotes([]);
+    handleResetVault();
+  };
+
+  const handleSwapSplit = () => {
+    const prevMain = activeTab.url;
+    const prevSplit = splitUrl;
+    handleNavigate(prevSplit);
+    setSplitUrl(prevMain);
+  };
+
+  const handleImportProfileBackup = (data: Record<ProfileId, ProfileState>) => {
+    setProfiles({
+      standard: hydrateProfile(data.standard, 'standard'),
+      work: hydrateProfile(data.work, 'work'),
+    });
+  };
+
+  const renderInternalPageByUrl = (targetUrl: string): React.ReactNode | null => {
+    const route = normalizeInternalUrl(targetUrl);
+    let page: React.ReactNode = null;
+    switch (route) {
+      case 'peak://newtab':
+        page = (
+          <NewTabPage
+            profileId={profileId}
+            isPrivate={isPrivate}
+            bookmarks={activeProfile.bookmarks}
+            shield={activeProfile.shield}
+            openTabCount={currentTabs.length}
+            sleepingTabCount={sleepingTabCount}
+            sessionBlocked={sessionBlocked}
+            isDesktop={isDesktop}
+            theme={activeProfile.theme}
+            vaultUnlocked={vaultItems !== null}
+            hasPhoto={wallpaper.hasPhoto}
+            isDarkPhoto={wallpaper.isDarkPhoto}
+            onNavigate={(u) => handleNavigate(u)}
+            onOpenLink={(u) => handleNewTab(u)}
+            onOpenSocials={() => setSocialsOpen(true)}
+            onSwitchProfile={handleSwitchProfile}
+            onToggleTabLayout={() =>
+              handleUpdateTheme({
+                tabLayout: activeProfile.theme.tabLayout === 'vertical' ? 'horizontal' : 'vertical',
+              })
+            }
+            onStartTour={() => {
+              setTourStep(0);
+              setTourOpen(true);
+            }}
+          />
+        );
+        break;
+      case 'peak://bookmarks':
+        page = (
+          <BookmarksPage
+            bookmarks={activeProfile.bookmarks}
+            showBookmarksBar={activeProfile.theme.showBookmarksBar}
+            onToggleBookmarksBar={() =>
+              handleUpdateTheme({ showBookmarksBar: !activeProfile.theme.showBookmarksBar })
+            }
+            onReplaceBookmarks={(items) =>
+              updateCurrentProfile((p) => ({ ...p, bookmarks: items }))
+            }
+            onAddBookmark={handleAddBookmark}
+            onUpdateBookmark={handleUpdateBookmark}
+            onDeleteBookmark={handleDeleteBookmark}
+            onOpenInTab={(u) => handleNewTab(u)}
+          />
+        );
+        break;
+      case 'peak://shield':
+        page = (
+          <ShieldPage
+            shield={activeProfile.shield}
+            sitePermissions={activeProfile.sitePermissions ?? []}
+            activePartition={activePartition}
+            sessionBlocked={sessionBlocked}
+            isDesktop={isDesktop}
+            onToggleShield={handleToggleShield}
+            onToggleYoutubeSkip={handleToggleYoutubeSkip}
+            onToggleDoh={handleToggleDoh}
+            onAddRule={handleAddRule}
+            onToggleRule={handleToggleRule}
+            onDeleteRule={handleDeleteRule}
+            onToggleSitePermission={handleToggleSitePermission}
+            onRemoveSitePermission={handleRemoveSitePermission}
+          />
+        );
+        break;
+      case 'peak://eco':
+        page = (
+          <EcoPage
+            eco={activeProfile.eco}
+            tabs={currentTabs}
+            activeTabId={activeTab.id}
+            onUpdateEco={handleUpdateEco}
+            onSleepAllIdle={handleSleepAllIdle}
+            onWakeAllTabs={handleWakeAllTabs}
+            onBulkTabSleepAction={handleBulkTabSleepAction}
+            onToggleTabSleep={handleToggleTabSleep}
+            onToggleTabKeepAwake={handleToggleTabKeepAwake}
+            onToggleTabPin={handleToggleTabPin}
+            onSelectTab={handleSelectTab}
+          />
+        );
+        break;
+      case 'peak://vault':
+        page = (
+          <VaultPage
+            envelope={vaultEnvelope}
+            unlockedItems={vaultItems}
+            unlockedDek={vaultDek}
+            recoveredMode={vaultRecoveredMode}
+            autoLockMinutes={vaultAutoLockMinutes}
+            onChangeAutoLockMinutes={handleChangeVaultAutoLock}
+            onSaveEnvelope={handleSaveVaultEnvelope}
+            onUnlock={handleUnlockVault}
+            onClearRecoveredMode={() => setVaultRecoveredMode(false)}
+            onLock={handleLockVault}
+            onUpdateItems={handleUpdateVaultItems}
+            onResetVault={handleResetVault}
+            onOpenInTab={(u) => handleNewTab(u)}
+            legacyPassphrase={vaultLegacyPass}
+          />
+        );
+        break;
+      case 'peak://history':
+        page = <HistoryPage profileId={profileId} onOpenInTab={(u) => handleNewTab(u)} />;
+        break;
+      case 'peak://downloads':
+        page = (
+          <DownloadsPage
+            downloads={downloads}
+            onCancel={(id) => window.peakDesktop?.cancelDownload?.(id)}
+            onShowInFolder={(id) => window.peakDesktop?.showDownloadInFolder?.(id)}
+            onOpenFile={(id) => window.peakDesktop?.openDownload?.(id)}
+            onRemove={(id) => setDownloads((prev) => prev.filter((d) => d.id !== id))}
+            onClearCompleted={() => setDownloads((prev) => prev.filter((d) => d.state === 'progressing'))}
+          />
+        );
+        break;
+      case 'peak://themes':
+        page = (
+          <ThemesPage
+            profileId={profileId}
+            theme={activeProfile.theme}
+            resolvedDark={resolvedDark}
+            onUpdateTheme={handleUpdateTheme}
+          />
+        );
+        break;
+      case 'peak://guide':
+        page = (
+          <GuidePage
+            simpleMode={Boolean(activeProfile.theme.simpleMode)}
+            onToggleSimpleMode={() =>
+              handleUpdateTheme({ simpleMode: !activeProfile.theme.simpleMode })
+            }
+            onStartTour={() => {
+              setTourStep(0);
+              setTourOpen(true);
+            }}
+            onNavigate={(u) => handleNavigate(u)}
+          />
+        );
+        break;
+      case 'peak://about':
+        page = (
+          <AboutPage
+            profiles={profiles}
+            onImportBackup={handleImportProfileBackup}
+            onResetWorkspace={handleResetWorkspace}
+            onOpenGuide={() => handleNavigate('peak://guide')}
+          />
+        );
+        break;
+      default:
+        return null;
+    }
+    return (
+      <PeakPageBackdrop
+        wallpaper={wallpaper}
+        variant={route === 'peak://newtab' ? 'newtab' : 'sheet'}
+      >
+        {page}
+      </PeakPageBackdrop>
+    );
+  };
+
+  const handleFoundInPage = useCallback((active: number, total: number) => {
+    setFindMatches({ active, total });
+  }, []);
+
+  const findRequest = useMemo(
+    () => ({
+      query: findQuery,
+      forward: findForward,
+      seq: findSeq,
+      active: findOpen,
+    }),
+    [findQuery, findForward, findSeq, findOpen]
+  );
+
+  // Mount only the active tab PLUS any web tabs explicitly set to Never Sleep (Keep Awake)
+  // Plus up to 5 recently used awake tabs, so switching back is instant (no reload)
+  const warmTabIdsRef = useRef<Set<string>>(new Set());
+  const mountedWebTabs = useMemo(() => {
+    warmTabIdsRef.current.add(activeTab.id);
+    const webTabs = currentTabs.filter((t) => !isInternalUrl(t.url));
+    const warmIds = webTabs
+      .filter(
+        (t) =>
+          t.id !== activeTab.id &&
+          !t.keepAwake &&
+          !t.sleeping &&
+          warmTabIdsRef.current.has(t.id)
+      )
+      .sort((a, b) => b.lastVisited - a.lastVisited)
+      .slice(0, 5)
+      .map((t) => t.id);
+    return webTabs.filter(
+      (t) => t.id === activeTab.id || Boolean(t.keepAwake) || warmIds.includes(t.id)
+    );
+  }, [currentTabs, activeTab.id]);
+
+  const renderActiveViewport = () => {
+    const internal = renderInternalPageByUrl(activeTab.url);
+    return (
+      <>
+        {internal}
+        {mountedWebTabs.map((tab) => {
+          const isTabActive = tab.id === activeTab.id;
+          return (
+            <WebViewport
+              key={tab.id}
+              tabId={tab.id}
+              url={tab.url}
+              reloadKey={isTabActive ? reloadKey : 0}
+              profileId={profileId}
+              isPrivate={isPrivate}
+              shield={activeProfile.shield}
+              isBookmarked={isTabActive ? isCurrentBookmarked : false}
+              zoomFactor={zoomFactor}
+              isActive={isTabActive}
+              findRequest={isTabActive ? findRequest : null}
+              onFoundInPage={isTabActive ? handleFoundInPage : undefined}
+              onToggleBookmark={handleToggleBookmarkCurrent}
+              onWebviewUpdate={handleWebviewUpdate}
+            />
+          );
+        })}
+      </>
+    );
+  };
+
+  return (
+    <BrowserChrome
+      profileId={profileId}
+      isPrivate={isPrivate}
+      tabs={currentTabs}
+      activeTab={activeTab}
+      bookmarks={activeProfile.bookmarks}
+      shield={activeProfile.shield}
+      eco={activeProfile.eco}
+      theme={activeProfile.theme}
+      sessionBlocked={sessionBlocked}
+      isDesktop={isDesktop}
+      socialsOpen={socialsOpen}
+      addressFocusSignal={addressFocusSignal}
+      onSelectTab={handleSelectTab}
+      onCloseTab={handleCloseTab}
+      onDuplicateTab={handleDuplicateTab}
+      onSplitWithTab={handleSplitWithTab}
+      onToggleTabPin={handleToggleTabPin}
+      onToggleTabSleep={handleToggleTabSleep}
+      onToggleTabKeepAwake={handleToggleTabKeepAwake}
+      onMoveTabToNewWindow={handleMoveTabToNewWindow}
+      onReorderTab={handleReorderTab}
+      onNewWindow={handleNewWindow}
+      onOpenProfileWindow={handleOpenProfileWindow}
+      onNewPrivateWindow={handleNewPrivateWindow}
+      onSetTabGroup={handleSetTabGroup}
+      onCycleTabGroup={handleCycleTabGroup}
+      closedTabCount={closedTabs.length}
+      onReopenClosedTab={handleReopenClosedTab}
+      zoomFactor={zoomFactor}
+      onZoomChange={setZoomFactor}
+      onOpenFind={() => setFindOpen(true)}
+      onNewTab={handleNewTab}
+      onOpenPage={handleOpenInternalPage}
+      onNavigate={(u) => handleNavigate(u)}
+      onBack={handleBack}
+      onForward={handleForward}
+      onReload={() => setReloadKey((k) => k + 1)}
+      onSwitchProfile={handleSwitchProfile}
+      onTogglePrivate={handleTogglePrivate}
+      onToggleBookmarkCurrent={handleToggleBookmarkCurrent}
+      onAddCurrentToBar={handleAddCurrentToBar}
+      onUpdateBookmark={handleUpdateBookmark}
+      onDeleteBookmark={handleDeleteBookmark}
+      onToggleBookmarksBar={() =>
+        handleUpdateTheme({ showBookmarksBar: !activeProfile.theme.showBookmarksBar })
+      }
+      onToggleShield={handleToggleShield}
+      onToggleYoutubeSkip={handleToggleYoutubeSkip}
+      onToggleDoh={handleToggleDoh}
+      onUpdateEco={handleUpdateEco}
+      onSleepAllIdle={handleSleepAllIdle}
+      onWakeAllTabs={handleWakeAllTabs}
+      onToggleSocials={() => setSocialsOpen((v) => !v)}
+      onToggleTabLayout={() =>
+        handleUpdateTheme({
+          tabLayout: activeProfile.theme.tabLayout === 'vertical' ? 'horizontal' : 'vertical',
+        })
+      }
+      onToggleSimpleMode={() =>
+        handleUpdateTheme({ simpleMode: !activeProfile.theme.simpleMode })
+      }
+      onStartTour={() => {
+        setTourStep(0);
+        setTourOpen(true);
+      }}
+      onOpenDownloads={() => handleOpenInternalPage('peak://downloads')}
+      activeDownloadCount={downloads.filter((d) => d.state === 'progressing').length}
+      splitViewOpen={splitViewOpen}
+      onToggleSplitView={() => setSplitViewOpen((v) => !v)}
+    >
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+            {renderActiveViewport()}
+          </main>
+
+          {splitViewOpen && (
+            <SplitViewPane
+              url={splitUrl}
+              partition={activePartition}
+              onChangeUrl={setSplitUrl}
+              onSwap={handleSwapSplit}
+              onClose={() => setSplitViewOpen(false)}
+              renderInternal={renderInternalPageByUrl}
+            />
+          )}
+        </div>
+
+        {windowNotice && (
+          <div className="px-4 py-2 text-xs bg-[var(--vesper-surface)] border-t border-[var(--vesper-border)] flex items-center justify-between gap-3 shrink-0">
+            <span className="text-[var(--vesper-text)]">{windowNotice}</span>
+            <button
+              type="button"
+              onClick={() => setWindowNotice(null)}
+              className="text-[var(--vesper-accent)] hover:underline whitespace-nowrap cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {downloadsVisible && downloads.length > 0 && (
+          <DownloadsBar
+            downloads={downloads}
+            onCancel={(id) => window.peakDesktop?.cancelDownload?.(id)}
+            onShowInFolder={(id) => window.peakDesktop?.showDownloadInFolder?.(id)}
+            onOpenFile={(id) => window.peakDesktop?.openDownload?.(id)}
+            onDismiss={() => setDownloadsVisible(false)}
+          />
+        )}
+      </div>
+
+      <FindInPageBar
+        open={findOpen}
+        query={findQuery}
+        activeMatch={findMatches.active}
+        totalMatches={findMatches.total}
+        isDesktop={isDesktop}
+        onChangeQuery={(value) => {
+          setFindQuery(value);
+          setFindForward(true);
+          setFindSeq(0);
+        }}
+        onFindNext={(forward) => {
+          setFindForward(forward);
+          setFindSeq((n) => n + 1);
+        }}
+        onClose={() => {
+          setFindOpen(false);
+          setFindMatches({ active: 0, total: 0 });
+        }}
+      />
+
+      <SocialsDrawer
+        open={socialsOpen}
+        onClose={() => setSocialsOpen(false)}
+        accounts={activeProfile.socials}
+        notes={isPrivate ? privateNotes : activeProfile.socialNotes}
+        profileId={profileId}
+        isPrivate={isPrivate}
+        onUpdateAccount={handleUpdateSocial}
+        onAddNote={handleAddSocialNote}
+        onDeleteNote={handleDeleteSocialNote}
+        onOpenInTab={(u, title) => handleNewTab(u, title)}
+      />
+
+      <TourOverlay
+        open={tourOpen}
+        stepIndex={tourStep}
+        onChangeStep={setTourStep}
+        onClose={() => setTourOpen(false)}
+        onNavigate={(u) => handleNavigate(u)}
+      />
+
+      <PermissionPrompt
+        request={permissionQueue[0] ?? null}
+        queueCount={permissionQueue.length}
+        onRespond={handleRespondPermission}
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        items={paletteOpen ? buildPaletteItems() : []}
+        onClose={() => setPaletteOpen(false)}
+        onSearchWeb={(q) =>
+          handleNewTab(`https://www.google.com/search?q=${encodeURIComponent(q)}`)
+        }
+      />
+      <PageContextMenu
+        menu={pageContextMenu}
+        onClose={() => setPageContextMenu(null)}
+        onBack={handleBack}
+        onForward={handleForward}
+        onReload={() => setReloadKey((k) => k + 1)}
+        onOpenInNewTab={(u) => handleNewTab(u)}
+        onOpenInNewWindow={(u) => window.peakDesktop?.openNewWindow ? void window.peakDesktop.openNewWindow({ profile: profileId, isPrivate, initialUrl: u, detached: true }) : handleNewTab(u)}
+        onSearchGoogle={(q) => handleNewTab(`https://www.google.com/search?q=${encodeURIComponent(q)}`)}
+        onEditAction={(wcId, action) => window.peakDesktop?.contextEditAction?.(wcId, action)}
+        onDownloadUrl={(wcId, u) => window.peakDesktop?.contextDownloadUrl?.(wcId, u)}
+        onInspect={(wcId, x, y) => window.peakDesktop?.contextInspect?.(wcId, x, y)}
+      />
+      <OfflineIndicator />
+    </BrowserChrome>
+  );
+}
+
+// context-menu listener hook marker

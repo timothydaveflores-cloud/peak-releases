@@ -1,0 +1,6 @@
+{
+  "name": "Vesper Browser",
+  "description": "An open-source, privacy-first browser workspace with ad blocking, end-to-end encryption, work and standard profiles, private browsing, auto-sorted bookmarks, built-in VPN controls, a unified mini socials hub, and customizable themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

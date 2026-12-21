@@ -1,0 +1,53 @@
+{
+  "appId": "com.floresops.peak",
+  "productName": "Peak",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "public/peak-icon.ico",
+    "public/pwa-512x512.png"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": [
+          "x64"
+        ]
+      }
+    ],
+    "icon": "public/peak-icon.ico"
+  },
+  "nsis": {
+    "artifactName": "PeakBrowserSetup.exe",
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Peak Browser",
+    "installerIcon": "public/peak-icon.ico",
+    "uninstallerIcon": "public/peak-icon.ico",
+    "installerHeaderIcon": "public/peak-icon.ico",
+    "installerSidebar": "public/installer-sidebar.bmp",
+    "uninstallerSidebar": "public/installer-sidebar.bmp",
+    "installerHeader": "public/installer-header.bmp",
+    "include": "electron/installer.nsh"
+  },
+  "mac": {
+    "target": [
+      "dmg"
+    ],
+    "icon": "public/pwa-512x512.png",
+    "category": "public.app-category.productivity"
+  },
+  "publish": [
+    {
+      "provider": "github",
+      "owner": "timothydaveflores-cloud",
+      "repo": "peak-releases"
+    }
+  ]
+}

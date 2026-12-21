@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="peak_accent">#4F46E5</color>
+    <color name="peak_bg">#F8FAFC</color>
+    <color name="peak_surface">#FFFFFF</color>
+    <color name="peak_border">#E2E8F0</color>
+    <color name="peak_text">#0F172A</color>
+    <color name="peak_muted">#64748B</color>
+    <color name="peak_shield_on">#059669</color>
+    <color name="peak_private">#1E1B4B</color>
+    <color name="peak_white">#FFFFFF</color>
+</resources>

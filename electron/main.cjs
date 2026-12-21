@@ -1,0 +1,1761 @@
+const { app, BrowserWindow, dialog, ipcMain, session, shell, net, nativeTheme } = require('electron');
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+// Performance: GPU raster + zero-copy make scrolling/animation smoother
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+app.commandLine.appendSwitch('enable-zero-copy');
+
+const HOST = '127.0.0.1';
+const DEFAULT_PORT = 47832;
+const DIST_DIR = path.resolve(__dirname, '..', 'dist');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+// Balanced network-level ad & tracker blocklist (skips site CDNs & login scripts so YouTube/Facebook load cleanly)
+const AD_TRACKER_PATTERNS = [
+  '*://*.doubleclick.net/*',
+  '*://*.googlesyndication.com/*',
+  '*://*.googleadservices.com/*',
+  '*://*.adservice.google.com/*',
+  '*://*.scorecardresearch.com/*',
+  '*://*.taboola.com/*',
+  '*://*.outbrain.com/*',
+  '*://*.adnxs.com/*',
+  '*://*.criteo.com/*',
+  '*://*.criteo.net/*',
+  '*://*.pubmatic.com/*',
+  '*://*.rubiconproject.com/*',
+  '*://*.openx.net/*',
+  '*://*.casalemedia.com/*',
+  '*://*.moatads.com/*',
+  '*://*.hotjar.com/*',
+  '*://*.ads-twitter.com/*',
+  '*://*.analytics.tiktok.com/*',
+  '*://*.bat.bing.com/*',
+  '*://*.quantserve.com/*',
+  '*://*.zedo.com/*',
+  '*://*.popads.net/*',
+  '*://*.propellerads.com/*',
+  '*://*.exoclick.com/*',
+  '*://*.youtube.com/api/stats/ads*',
+  '*://*.youtube.com/pagead/*',
+  '*://*.youtube.com/ptracking*',
+  '*://*.youtube.com/get_midroll_*',
+];
+
+
+// ---------- Peak Shield v2: big blocklist engine ----------
+// Extra ad / popup networks always blocked (even with no internet for list download)
+const EXTRA_AD_HOSTS = [
+  'adsafeprotected.com','amazon-adsystem.com','2mdn.net','adform.net','advertising.com','adsrvr.org',
+  'bidswitch.net','smartadserver.com','sharethrough.com','teads.tv','yieldmo.com','media.net',
+  'revcontent.com','mgid.com','adskeeper.com','googletagservices.com','google-analytics.com',
+  'clarity.ms','mouseflow.com','fullstory.com','crazyegg.com','adcolony.com','applovin.com',
+  'inmobi.com','smaato.net','mopub.com','popcash.net','adsterra.com','hilltopads.net','juicyads.com',
+  'trafficjunky.net','clickadu.com','onclickads.net','richads.com','monetag.com','a-ads.com',
+  'bidvertiser.com','revenuehits.com','adcash.com','yllix.com','adnxs.com','lijit.com','33across.com',
+  'indexww.com','triplelift.com','gumgum.com','sovrn.com','conversantmedia.com','serving-sys.com',
+  'everesttech.net','demdex.net','krxd.net','bluekai.com','agkn.com','admaster.cc','tsyndicate.com',
+  'ad-maven.com','admaven.com','propellerclick.com','pushwhy.com','notix.io','pushnami.com',
+];
+// Networks whose pages must never open, even as a new tab / popup
+const POPUP_AD_HOSTS = [
+  'propellerads.com','propellerclick.com','popads.net','popcash.net','exoclick.com','adsterra.com',
+  'hilltopads.net','clickadu.com','juicyads.com','trafficjunky.net','onclickads.net','richads.com',
+  'monetag.com','adcash.com','yllix.com','ad-maven.com','admaven.com','tsyndicate.com','bidvertiser.com',
+];
+const REMOTE_BLOCKLISTS = [
+  'https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext',
+  'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt',
+];
+const BLOCKLIST_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+let blockHostSet = new Set(EXTRA_AD_HOSTS);
+const popupHostSet = new Set(POPUP_AD_HOSTS);
+const hostVerdictCache = new Map();
+
+function parseHostList(text) {
+  const out = [];
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    let line = rawLine.replace(/#.*$/, '').trim().toLowerCase();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    line = parts.length > 1 ? parts[1] : parts[0];
+    if (line === 'localhost' || !/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/.test(line)) continue;
+    out.push(line);
+    if (out.length >= 300000) break;
+  }
+  return out;
+}
+
+function rebuildBlockSet(extraHosts) {
+  const next = new Set(EXTRA_AD_HOSTS);
+  for (const h of extraHosts) next.add(h);
+  blockHostSet = next;
+  hostVerdictCache.clear();
+}
+
+function hostInSet(set, hostname) {
+  if (!hostname) return false;
+  let h = hostname;
+  while (h) {
+    if (set.has(h)) return true;
+    const dot = h.indexOf('.');
+    if (dot === -1) return false;
+    h = h.slice(dot + 1);
+  }
+  return false;
+}
+
+function isBlockedHost(hostname) {
+  if (!hostname) return false;
+  const cached = hostVerdictCache.get(hostname);
+  if (cached !== undefined) return cached;
+  const verdict = hostInSet(blockHostSet, hostname);
+  if (hostVerdictCache.size > 8000) hostVerdictCache.clear();
+  hostVerdictCache.set(hostname, verdict);
+  return verdict;
+}
+
+function blocklistCachePath() {
+  return path.join(app.getPath('userData'), 'peak-adblock-hosts.txt');
+}
+
+function loadBlocklistFromCache() {
+  try {
+    const file = blocklistCachePath();
+    if (fs.existsSync(file)) {
+      rebuildBlockSet(parseHostList(fs.readFileSync(file, 'utf8')));
+    }
+  } catch {
+    // ignore corrupt cache
+  }
+}
+
+async function refreshBlocklistIfStale() {
+  try {
+    const file = blocklistCachePath();
+    if (fs.existsSync(file) && Date.now() - fs.statSync(file).mtimeMs < BLOCKLIST_MAX_AGE_MS) return;
+    const all = new Set();
+    for (const url of REMOTE_BLOCKLISTS) {
+      try {
+        const res = await net.fetch(url);
+        if (!res.ok) continue;
+        for (const h of parseHostList(await res.text())) all.add(h);
+      } catch {
+        // one list failing is fine
+      }
+    }
+    if (all.size > 1000) {
+      fs.writeFileSync(file, Array.from(all).join('\n'), 'utf8');
+      rebuildBlockSet(all);
+    }
+  } catch {
+    // offline: keep using cache / built-ins
+  }
+}
+
+// Generic cosmetic filter for all sites (hides leftover ad boxes)
+const GENERIC_AD_CSS = `
+  ins.adsbygoogle, .adsbygoogle, [id^="google_ads_iframe"], [id^="div-gpt-ad"],
+  iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"], iframe[src*="adnxs.com"],
+  iframe[src*="amazon-adsystem.com"], div[data-google-query-id], [id^="taboola-"], .trc_rbox_container,
+  .OUTBRAIN, [data-widget-id^="AR_"], #ad-slot, .ad-slot, .advert, .ad-banner {
+    display: none !important;
+  }
+`;
+
+// Popup-ad guard: per-webview user gesture tracking
+const gestureState = new WeakMap(); // contents -> { lastGestureAt, tracking, lastOpenAt }
+function getGestureState(contents) {
+  let st = gestureState.get(contents);
+  if (!st) {
+    st = { lastGestureAt: 0, tracking: false, lastOpenAt: 0 };
+    gestureState.set(contents, st);
+  }
+  return st;
+}
+
+const YOUTUBE_AD_CSS = `
+  ytd-ad-slot-renderer,
+  ytd-in-feed-ad-layout-renderer,
+  ytd-promoted-sparkles-web-renderer,
+  ytd-display-ad-renderer,
+  ytd-banner-promo-renderer,
+  ytd-action-companion-ad-renderer,
+  ytd-companion-slot-renderer,
+  ytd-promoted-video-renderer,
+  ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+  ytd-ads-engagement-panel-content-renderer,
+  #masthead-ad,
+  #player-ads,
+  .ytd-mealbar-promo-renderer,
+  .ytp-ad-overlay-container,
+  .video-ads.ytp-ad-module {
+    display: none !important;
+  }
+`;
+
+// Smooth YouTube ad auto-skipper with safety timeout (never gets stuck on a black screen)
+const YOUTUBE_AD_SKIPPER_JS = `
+(() => {
+  if (window.__peakYtSkipperInstalled) return;
+  window.__peakYtSkipperInstalled = true;
+  let savedMuted = null;
+  let pill = null;
+  let adStartedAt = 0;
+  let lastSeekedDuration = -1;
+  let timedOutForThisAd = false;
+
+  const ensurePill = (player) => {
+    if (!player) return null;
+    if (!pill || !pill.isConnected) {
+      pill = document.createElement('div');
+      pill.id = 'peak-skip-pill';
+      pill.textContent = 'Peak Shield · Skipping ad…';
+      pill.style.cssText = [
+        'position:absolute',
+        'top:14px',
+        'left:50%',
+        'transform:translateX(-50%)',
+        'z-index:9999',
+        'padding:5px 12px',
+        'border-radius:999px',
+        'background:rgba(15,23,42,0.84)',
+        'color:#fff',
+        'font:600 11px/1.2 system-ui,sans-serif',
+        'backdrop-filter:blur(8px)',
+        'border:1px solid rgba(255,255,255,0.16)',
+        'pointer-events:none',
+        'opacity:0',
+        'transition:opacity 140ms ease',
+      ].join(';');
+      player.appendChild(pill);
+    }
+    return pill;
+  };
+
+  const restoreVideo = (player, video) => {
+    const el = player && pill && pill.isConnected ? pill : null;
+    if (el) el.style.opacity = '0';
+    if (video) {
+      video.style.opacity = '1';
+      if (savedMuted !== null) {
+        video.muted = savedMuted;
+        savedMuted = null;
+      }
+      if (video.playbackRate > 4) video.playbackRate = 1;
+    }
+  };
+
+  const tick = () => {
+    try {
+      const player = document.querySelector('#movie_player');
+      const video = document.querySelector('video.html5-main-video');
+      const skipBtn = document.querySelector(
+        '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, .ytp-skip-ad button, button[id^="skip-button"], button[aria-label*="Skip" i]'
+      );
+      if (skipBtn && skipBtn.offsetParent !== null) {
+        skipBtn.click();
+      }
+      const adShowing = Boolean(
+        player &&
+          (player.classList.contains('ad-showing') ||
+            player.classList.contains('ad-interrupting') ||
+            document.querySelector(
+              '.ytp-ad-player-overlay-layout, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-persistent-progress-bar-container'
+            ))
+      );
+
+      if (adShowing && video) {
+        const now = Date.now();
+        if (adStartedAt === 0) {
+          adStartedAt = now;
+          timedOutForThisAd = false;
+          lastSeekedDuration = -1;
+        }
+        // Safety fallback: if YouTube holds the ad > 2.5s (buffering/server-side), show the player normally
+        if (now - adStartedAt > 8000) {
+          if (!timedOutForThisAd) {
+            timedOutForThisAd = true;
+            restoreVideo(player, video);
+          }
+          return;
+        }
+
+        if (savedMuted === null) savedMuted = video.muted;
+        video.muted = true;
+        const el = ensurePill(player);
+        if (el) el.style.opacity = '1';
+        video.style.opacity = '0.2';
+        if (video.playbackRate < 16) video.playbackRate = 16;
+        if (
+          video.readyState >= 2 &&
+          Number.isFinite(video.duration) &&
+          video.duration > 0.5 &&
+          video.currentTime < video.duration - 0.25
+        ) {
+          lastSeekedDuration = video.duration;
+          video.currentTime = video.duration - 0.1;
+        }
+      } else {
+        adStartedAt = 0;
+        lastSeekedDuration = -1;
+        timedOutForThisAd = false;
+        restoreVideo(player, video);
+      }
+    } catch {
+      // ignore transient DOM changes
+    }
+  };
+
+  const attachObserver = () => {
+    const player = document.querySelector('#movie_player');
+    if (!player) return false;
+    new MutationObserver(tick).observe(player, {
+      attributes: true,
+      attributeFilter: ['class'],
+      childList: true,
+      subtree: false,
+    });
+    return true;
+  };
+
+  let observed = attachObserver();
+  setInterval(() => {
+    if (!observed) observed = attachObserver();
+    tick();
+  }, 250);
+})();
+`;
+
+const PARTITIONS = ['persist:standard', 'persist:work', 'incognito'];
+const ALLOWED_BENIGN_PERMISSIONS = new Set([
+  'fullscreen',
+  'clipboard-sanitized-write',
+  'pointerLock',
+]);
+const AUTO_DENY_PERMISSIONS = new Set([
+  'midiSysex',
+  'midi',
+  'usb',
+  'hid',
+  'serial',
+  'openExternal',
+]);
+const GRANULAR_PERMISSION_KEYS = new Set([
+  'camera',
+  'microphone',
+  'geolocation',
+  'notifications',
+  'display-capture',
+]);
+
+let shieldConfig = {
+  enabled: true,
+  youtubeSkipEnabled: true,
+  dohEnabled: false,
+  customRules: [], // { domain: string, type: 'block' | 'allow', enabled: boolean }
+};
+const blockedCounts = new Map();
+// partition -> Map<`${origin}::${permKey}`, 'allow' | 'block'>
+const sitePermissions = new Map(PARTITIONS.map((p) => [p, new Map()]));
+// requestId -> { callback, timer, webContentsId, windowId, partition, origin, permType }
+const pendingPermissions = new Map();
+let permSeq = 0;
+
+// downloadId -> { item, savePath }
+const downloadRegistry = new Map();
+let downloadSeq = 0;
+
+let localServer = null;
+let baseAppUrl = '';
+const windows = new Set();
+let lastFocusedWindow = null;
+let windowOffsetStep = 0;
+let lastEmitAt = 0;
+let emitTimer = null;
+
+function getOwnerWindow(contents) {
+  try {
+    if (contents && !contents.isDestroyed()) {
+      const host = contents.hostWebContents || contents;
+      const win = BrowserWindow.fromWebContents(host);
+      if (win && !win.isDestroyed()) return win;
+    }
+  } catch {
+    // ignore destroyed contents
+  }
+  if (lastFocusedWindow && !lastFocusedWindow.isDestroyed()) {
+    return lastFocusedWindow;
+  }
+  for (const win of windows) {
+    if (!win.isDestroyed()) return win;
+  }
+  return null;
+}
+
+function broadcastToWindows(channel, payload) {
+  for (const win of windows) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+function isAllowedWindowUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  const trimmed = rawUrl.trim();
+  if (/^peak:\/\/[a-z0-9-]+$/i.test(trimmed)) return true;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      new URL(trimmed);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function getCleanChromeUserAgent(rawUa) {
+  if (!rawUa || typeof rawUa !== 'string') return '';
+  return rawUa
+    .replace(/\s*Electron\/[^\s]+/gi, '')
+    .replace(/\s*(peak-browser|peak|vesper)\/[^\s]+/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const AUTH_POPUP_HOSTS = [
+  'accounts.google.com',
+  'myaccount.google.com',
+  'aistudio.google.com',
+  'console.cloud.google.com',
+  'oauth2.googleapis.com',
+  'login.microsoftonline.com',
+  'login.live.com',
+  'appleid.apple.com',
+  'facebook.com',
+  'github.com',
+  'auth0.com',
+];
+
+function isAuthPopupRequest(rawUrl, disposition) {
+  if (!rawUrl || rawUrl === 'about:blank') {
+    return disposition === 'new-window';
+  }
+  if (!/^https?:\/\//i.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    const pathLower = parsed.pathname.toLowerCase();
+    const matchesHost = AUTH_POPUP_HOSTS.some(
+      (h) => host === h || host.endsWith('.' + h)
+    );
+    const looksLikeAuthPath =
+      /\/(oauth|oauth2|auth|signin|sign-in|login|log-in|sso|consent|challenge|dialog\/oauth)\b/i.test(
+        pathLower
+      );
+    if (disposition === 'new-window' && (matchesHost || looksLikeAuthPath)) {
+      return true;
+    }
+    return matchesHost && looksLikeAuthPath;
+  } catch {
+    return false;
+  }
+}
+
+function extractLaunchUrlFromArgv(argv) {
+  if (!Array.isArray(argv)) return null;
+  for (const raw of argv.slice(1)) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('--')) continue;
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        new URL(trimmed);
+        return trimmed;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
+function buildWindowUrl({ profile, initialUrl, isPrivate, detached } = {}) {
+  if (!baseAppUrl) return '';
+  const url = new URL(baseAppUrl);
+  const params = new URLSearchParams();
+  if (profile === 'standard' || profile === 'work') {
+    params.set('profile', profile);
+  }
+  if (isPrivate) {
+    params.set('private', '1');
+  }
+  if (detached) {
+    params.set('detached', '1');
+  }
+  if (initialUrl && isAllowedWindowUrl(initialUrl)) {
+    params.set('url', initialUrl);
+  }
+  const qs = params.toString();
+  url.search = qs ? `?${qs}` : '';
+  return url.toString();
+}
+
+function getOrigin(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function resolveRequestPermissionType(permission, details) {
+  if (permission === 'media') {
+    const types = Array.isArray(details && details.mediaTypes) ? details.mediaTypes : [];
+    const hasVideo = types.includes('video');
+    const hasAudio = types.includes('audio');
+    if (hasVideo && hasAudio) return 'camera-microphone';
+    if (hasVideo) return 'camera';
+    if (hasAudio) return 'microphone';
+    return 'camera-microphone';
+  }
+  if (
+    permission === 'geolocation' ||
+    permission === 'notifications' ||
+    permission === 'display-capture'
+  ) {
+    return permission;
+  }
+  return null;
+}
+
+function resolveCheckPermissionKeys(permission, details) {
+  if (permission === 'media') {
+    const mediaType = details && details.mediaType;
+    if (mediaType === 'video') return ['camera'];
+    if (mediaType === 'audio') return ['microphone'];
+    return ['camera', 'microphone'];
+  }
+  if (
+    permission === 'geolocation' ||
+    permission === 'notifications' ||
+    permission === 'display-capture'
+  ) {
+    return [permission];
+  }
+  return null;
+}
+
+function expandPermissionKeys(permType) {
+  return permType === 'camera-microphone' ? ['camera', 'microphone'] : [permType];
+}
+
+function evaluatePermissionRules(partitionName, origin, keys) {
+  const store = sitePermissions.get(partitionName);
+  if (!store || !origin || !keys || keys.length === 0) return 'ask';
+  let allAllow = true;
+  for (const key of keys) {
+    const decision = store.get(`${origin}::${key}`);
+    if (decision === 'block') return 'block';
+    if (decision !== 'allow') allAllow = false;
+  }
+  return allAllow ? 'allow' : 'ask';
+}
+
+function settlePendingPermission(requestId, allowed) {
+  const entry = pendingPermissions.get(requestId);
+  if (!entry) return false;
+  pendingPermissions.delete(requestId);
+  clearTimeout(entry.timer);
+  try {
+    entry.callback(Boolean(allowed));
+  } catch {
+    // ignore closed webContents
+  }
+  return true;
+}
+
+function clearPendingForWebContents(webContentsId) {
+  for (const [id, entry] of pendingPermissions.entries()) {
+    if (entry.webContentsId === webContentsId) {
+      settlePendingPermission(id, false);
+    }
+  }
+}
+
+function clearPendingForWindow(windowId) {
+  for (const [id, entry] of pendingPermissions.entries()) {
+    if (entry.windowId === windowId) {
+      settlePendingPermission(id, false);
+    }
+  }
+}
+
+function getHostname(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function hostMatchesDomain(hostname, domain) {
+  if (!hostname || !domain) return false;
+  return hostname === domain || hostname.endsWith('.' + domain);
+}
+
+const AD_HOST_SUFFIXES = AD_TRACKER_PATTERNS.map((p) => {
+  const m = p.match(/^\*:\/\/\*\.([^/*]+)(\/.*)?$/);
+  return m ? { host: m[1].toLowerCase(), pathPrefix: m[2] && m[2] !== '/*' ? m[2].replace(/\*$/, '') : '' } : null;
+}).filter(Boolean);
+
+function matchesBuiltInBlocklist(rawUrl, hostname) {
+  if (!hostname) return false;
+  for (const entry of AD_HOST_SUFFIXES) {
+    if (hostMatchesDomain(hostname, entry.host)) {
+      if (!entry.pathPrefix) return true;
+      try {
+        const pathname = new URL(rawUrl).pathname;
+        if (pathname.startsWith(entry.pathPrefix)) return true;
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return false;
+}
+
+function sanitizeCustomRules(rawRules) {
+  if (!Array.isArray(rawRules)) return [];
+  return rawRules
+    .filter(
+      (r) =>
+        r &&
+        typeof r.domain === 'string' &&
+        (r.type === 'block' || r.type === 'allow') &&
+        r.enabled === true
+    )
+    .map((r) => ({
+      domain: r.domain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''),
+      type: r.type,
+    }))
+    .filter((r) => r.domain.length > 0 && !/\s/.test(r.domain))
+    .slice(0, 200);
+}
+
+function applyDohConfig(enabled) {
+  try {
+    if (typeof app.configureHostResolver !== 'function') return;
+    if (enabled) {
+      app.configureHostResolver({
+        secureDnsMode: 'secure',
+        secureDnsServers: ['https://cloudflare-dns.com/dns-query'],
+      });
+    } else {
+      app.configureHostResolver({
+        secureDnsMode: 'off',
+      });
+    }
+  } catch {
+    // ignore on unsupported Electron builds
+  }
+}
+
+function emitBlockedCount(partitionName) {
+  const send = () => {
+    lastEmitAt = Date.now();
+    emitTimer = null;
+    broadcastToWindows('peak:blocked-count-updated', {
+      partition: partitionName,
+      count: blockedCounts.get(partitionName) || 0,
+    });
+  };
+  const elapsed = Date.now() - lastEmitAt;
+  if (elapsed >= 350) {
+    send();
+  } else if (!emitTimer) {
+    emitTimer = setTimeout(send, 350 - elapsed);
+  }
+}
+
+function installShieldOnSession(targetSession, partitionName) {
+  try {
+    const cleanUa = getCleanChromeUserAgent(targetSession.getUserAgent());
+    if (cleanUa) targetSession.setUserAgent(cleanUa);
+  } catch {
+    // ignore if unsupported
+  }
+
+  targetSession.webRequest.onBeforeRequest(
+    {
+      urls: ['*://*/*'],
+      types: ['mainFrame', 'script', 'image', 'subFrame', 'xhr', 'ping', 'media', 'object'],
+    },
+    (details, callback) => {
+      if (!shieldConfig.enabled) {
+        callback({ cancel: false });
+        return;
+      }
+      // Top-level pages always open, except known popup-ad networks
+      if (details.resourceType === 'mainFrame') {
+        const topHost = getHostname(details.url);
+        if (hostInSet(popupHostSet, topHost)) {
+          blockedCounts.set(partitionName, (blockedCounts.get(partitionName) || 0) + 1);
+          emitBlockedCount(partitionName);
+          callback({ cancel: true });
+          return;
+        }
+        callback({ cancel: false });
+        return;
+      }
+
+      const reqHost = getHostname(details.url);
+      const refHost = getHostname(details.referrer);
+
+      // Custom allowlist takes precedence (checks both target host & referring site)
+      for (const rule of shieldConfig.customRules) {
+        if (
+          rule.type === 'allow' &&
+          (hostMatchesDomain(reqHost, rule.domain) || hostMatchesDomain(refHost, rule.domain))
+        ) {
+          callback({ cancel: false });
+          return;
+        }
+      }
+
+      // Custom block rules
+      let shouldBlock = false;
+      for (const rule of shieldConfig.customRules) {
+        if (rule.type === 'block' && hostMatchesDomain(reqHost, rule.domain)) {
+          shouldBlock = true;
+          break;
+        }
+      }
+
+      // Built-in balanced ad & tracker blocklist
+      if (!shouldBlock && matchesBuiltInBlocklist(details.url, reqHost)) {
+        shouldBlock = true;
+      }
+
+      // Big downloaded blocklist (skip when the page itself is on that host)
+      if (
+        !shouldBlock &&
+        isBlockedHost(reqHost) &&
+        !(refHost && (hostMatchesDomain(refHost, reqHost) || hostMatchesDomain(reqHost, refHost)))
+      ) {
+        shouldBlock = true;
+      }
+
+      if (shouldBlock) {
+        blockedCounts.set(partitionName, (blockedCounts.get(partitionName) || 0) + 1);
+        emitBlockedCount(partitionName);
+        callback({ cancel: true });
+        return;
+      }
+
+      callback({ cancel: false });
+    }
+  );
+
+  // Explicit permission check handler (Electron auto-allows by default — deny unless saved!)
+  targetSession.setPermissionCheckHandler(
+    (webContents, permission, requestingOrigin, details) => {
+      const isWebview = webContents && !webContents.isDestroyed() && webContents.getType() === 'webview';
+      if (!isWebview) {
+        return permission === 'clipboard-sanitized-write' || permission === 'fullscreen';
+      }
+      if (ALLOWED_BENIGN_PERMISSIONS.has(permission)) return true;
+      if (AUTO_DENY_PERMISSIONS.has(permission)) return false;
+
+      const keys = resolveCheckPermissionKeys(permission, details);
+      if (!keys) return false;
+      const origin = getOrigin(requestingOrigin || webContents.getURL());
+      return evaluatePermissionRules(partitionName, origin, keys) === 'allow';
+    }
+  );
+
+  // Explicit permission request handler (prompts user before Camera, Mic, Screen Share, Location, Notifications)
+  targetSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (!webContents || webContents.isDestroyed()) {
+      callback(false);
+      return;
+    }
+    const isWebview = webContents.getType() === 'webview';
+    if (!isWebview) {
+      callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen');
+      return;
+    }
+    if (ALLOWED_BENIGN_PERMISSIONS.has(permission)) {
+      callback(true);
+      return;
+    }
+    if (AUTO_DENY_PERMISSIONS.has(permission)) {
+      callback(false);
+      return;
+    }
+
+    const permType = resolveRequestPermissionType(permission, details);
+    if (!permType) {
+      callback(false);
+      return;
+    }
+
+    const origin = getOrigin((details && details.requestingUrl) || webContents.getURL());
+    if (!origin) {
+      callback(false);
+      return;
+    }
+
+    const keys = expandPermissionKeys(permType);
+    const saved = evaluatePermissionRules(partitionName, origin, keys);
+    if (saved === 'allow') {
+      callback(true);
+      return;
+    }
+    if (saved === 'block') {
+      callback(false);
+      return;
+    }
+
+    const targetWin = getOwnerWindow(webContents);
+    if (!targetWin || targetWin.isDestroyed()) {
+      callback(false);
+      return;
+    }
+
+    const requestId = `perm-${Date.now()}-${++permSeq}`;
+    const timer = setTimeout(() => {
+      settlePendingPermission(requestId, false);
+      if (!targetWin.isDestroyed()) {
+        targetWin.webContents.send('peak:permission-expired', requestId);
+      }
+    }, 60000);
+
+    pendingPermissions.set(requestId, {
+      callback,
+      timer,
+      webContentsId: webContents.id,
+      windowId: targetWin.id,
+      partition: partitionName,
+      origin,
+      permType,
+    });
+
+    targetWin.webContents.send('peak:permission-request', {
+      requestId,
+      partition: partitionName,
+      origin,
+      permission: permType,
+    });
+  });
+
+  // Track real downloads so Peak can show a native Downloads bar in the owning window
+  targetSession.on('will-download', (_event, item, webContents) => {
+    const id = `dl-${Date.now()}-${++downloadSeq}`;
+    const filename = item.getFilename() || 'download';
+    const ownerWin = getOwnerWindow(webContents);
+    const emit = (state) => {
+      const savePath = item.getSavePath() || '';
+      const existing = downloadRegistry.get(id);
+      if (existing) {
+        existing.savePath = savePath;
+      }
+      const win = ownerWin && !ownerWin.isDestroyed() ? ownerWin : getOwnerWindow(null);
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('peak:download-updated', {
+          id,
+          filename,
+          receivedBytes: item.getReceivedBytes(),
+          totalBytes: item.getTotalBytes(),
+          state,
+          canShow: Boolean(savePath && state === 'completed'),
+        });
+      }
+    };
+
+    downloadRegistry.set(id, { item, savePath: item.getSavePath() || '' });
+    if (downloadRegistry.size > 50) {
+      const oldestKey = downloadRegistry.keys().next().value;
+      if (oldestKey) downloadRegistry.delete(oldestKey);
+    }
+
+    emit('progressing');
+
+    item.on('updated', (_e, state) => {
+      emit(state === 'interrupted' ? 'interrupted' : 'progressing');
+    });
+    item.once('done', (_e, state) => {
+      emit(
+        state === 'completed'
+          ? 'completed'
+          : state === 'cancelled'
+          ? 'cancelled'
+          : 'interrupted'
+      );
+      const entry = downloadRegistry.get(id);
+      if (entry) entry.item = null;
+    });
+  });
+}
+
+function startStaticServer() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      try {
+        const reqPath = (req.url || '/').split('?')[0];
+        // Disable PWA service worker inside Electron so .exe updates always load fresh bundled UI
+        if (reqPath === '/sw.js' || reqPath.startsWith('/workbox-')) {
+          res.writeHead(200, {
+            'Content-Type': 'text/javascript; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end('self.addEventListener("install",()=>self.skipWaiting());self.addEventListener("activate",e=>e.waitUntil(self.registration.unregister()));');
+          return;
+        }
+        let decoded = decodeURIComponent(reqPath);
+        if (decoded === '/') decoded = '/index.html';
+
+        const candidate = path.resolve(DIST_DIR, `.${decoded}`);
+        const insideDist =
+          candidate === DIST_DIR || candidate.startsWith(DIST_DIR + path.sep);
+
+        let filePath = insideDist ? candidate : path.join(DIST_DIR, 'index.html');
+        if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+          filePath = path.join(DIST_DIR, 'index.html');
+        }
+
+        const ext = path.extname(filePath).toLowerCase();
+        const contentType = MIME_TYPES[ext] || 'application/octet-stream';
+        const isAsset = reqPath.startsWith('/assets/');
+        res.writeHead(200, {
+          'Content-Type': contentType,
+          'Cache-Control': isAsset
+            ? 'public, max-age=31536000, immutable'
+            : 'no-cache',
+        });
+        fs.createReadStream(filePath).pipe(res);
+      } catch {
+        res.writeHead(500);
+        res.end('Internal server error');
+      }
+    });
+
+    server.on('error', (err) => {
+      if (err && err.code === 'EADDRINUSE') {
+        server.listen(0, HOST, () => {
+          const addr = server.address();
+          resolve({ server, port: addr.port });
+        });
+        return;
+      }
+      reject(err);
+    });
+
+    server.listen(DEFAULT_PORT, HOST, () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+function windowStatePath() {
+  return path.join(app.getPath('userData'), 'peak-window-state.json');
+}
+function loadWindowState() {
+  try {
+    const s = JSON.parse(fs.readFileSync(windowStatePath(), 'utf8'));
+    if (s && Number(s.width) >= 780 && Number(s.height) >= 540) return s;
+  } catch {
+    // none saved yet
+  }
+  return null;
+}
+function saveWindowState(win) {
+  try {
+    const b = win.getNormalBounds();
+    fs.writeFileSync(
+      windowStatePath(),
+      JSON.stringify({ ...b, maximized: win.isMaximized() }),
+      'utf8'
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function createMainWindow(startUrl, options = {}) {
+  const savedState = !options.cascade && windows.size === 0 ? loadWindowState() : null;
+  const icoPath = path.join(__dirname, '..', 'public', 'peak-icon.ico');
+  const pngPath = path.join(__dirname, '..', 'public', 'pwa-512x512.png');
+  const iconPath =
+    process.platform === 'win32' && fs.existsSync(icoPath)
+      ? icoPath
+      : fs.existsSync(pngPath)
+      ? pngPath
+      : undefined;
+
+  let x;
+  let y;
+  if (options.cascade && lastFocusedWindow && !lastFocusedWindow.isDestroyed()) {
+    const [bx, by] = lastFocusedWindow.getPosition();
+    windowOffsetStep = (windowOffsetStep + 1) % 6;
+    x = bx + 32 + windowOffsetStep * 12;
+    y = by + 26 + windowOffsetStep * 10;
+  }
+
+  const windowTitle = options.isPrivate
+    ? 'Peak (Private) — Browser by FloresOps'
+    : options.profile === 'work'
+    ? 'Peak (Work) — Browser by FloresOps'
+    : options.profile === 'standard'
+    ? 'Peak (Standard) — Browser by FloresOps'
+    : 'Peak — Browser by FloresOps';
+
+  const win = new BrowserWindow({
+    width: (savedState && savedState.width) || options.width || 1360,
+    height: (savedState && savedState.height) || options.height || 860,
+    x: x !== undefined ? x : savedState ? savedState.x : undefined,
+    y: y !== undefined ? y : savedState ? savedState.y : undefined,
+    minWidth: 780,
+    minHeight: 540,
+    title: windowTitle,
+    backgroundColor: options.isPrivate || nativeTheme.shouldUseDarkColors ? '#0b0e14' : '#f8fafc',
+    autoHideMenuBar: true,
+    icon: iconPath,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+      sandbox: true,
+    },
+  });
+
+  windows.add(win);
+  lastFocusedWindow = win;
+  if (savedState && savedState.maximized) win.maximize();
+  win.on('close', () => saveWindowState(win));
+
+  win.on('focus', () => {
+    lastFocusedWindow = win;
+  });
+
+  // Harden every attached <webview> so external sites cannot access Node or preload
+  win.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+
+    const url = params.src || '';
+    if (url && !/^https?:\/\//i.test(url) && url !== 'about:blank') {
+      event.preventDefault();
+    }
+  });
+
+  // Open target=_blank links inside the app or OS browser for non-http schemes
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  win.on('closed', () => {
+    windows.delete(win);
+    clearPendingForWindow(win.id);
+    if (lastFocusedWindow === win) {
+      lastFocusedWindow = null;
+      for (const remaining of windows) {
+        if (!remaining.isDestroyed()) {
+          lastFocusedWindow = remaining;
+          break;
+        }
+      }
+    }
+  });
+
+  win.loadURL(startUrl);
+  return win;
+}
+
+// IPC handlers (strictly validated)
+ipcMain.on('peak:sync-shield-config', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const nextDoh = Boolean(raw.dohEnabled);
+  const dohChanged = nextDoh !== shieldConfig.dohEnabled;
+  shieldConfig = {
+    enabled: Boolean(raw.enabled),
+    youtubeSkipEnabled:
+      typeof raw.youtubeSkipEnabled === 'boolean' ? raw.youtubeSkipEnabled : true,
+    dohEnabled: nextDoh,
+    customRules: sanitizeCustomRules(raw.customRules),
+  };
+  if (dohChanged) {
+    applyDohConfig(nextDoh);
+  }
+});
+
+ipcMain.handle('peak:get-blocked-count', (_event, partitionName) => {
+  if (typeof partitionName !== 'string' || !PARTITIONS.includes(partitionName)) {
+    return 0;
+  }
+  return blockedCounts.get(partitionName) || 0;
+});
+
+ipcMain.on('peak:sync-site-permissions', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const partition = raw.partition;
+  if (partition !== 'persist:standard' && partition !== 'persist:work') return;
+  const store = sitePermissions.get(partition);
+  if (!store) return;
+  store.clear();
+  if (!Array.isArray(raw.rules)) return;
+  for (const rule of raw.rules.slice(0, 500)) {
+    if (!rule || typeof rule !== 'object') continue;
+    const origin = getOrigin(rule.origin);
+    if (!origin) continue;
+    if (!GRANULAR_PERMISSION_KEYS.has(rule.permission)) continue;
+    if (rule.decision !== 'allow' && rule.decision !== 'block') continue;
+    store.set(`${origin}::${rule.permission}`, rule.decision);
+  }
+});
+
+ipcMain.on('peak:permission-response', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const { requestId, decision } = raw;
+  if (typeof requestId !== 'string') return;
+  if (
+    decision !== 'allow-once' &&
+    decision !== 'allow-always' &&
+    decision !== 'block-once' &&
+    decision !== 'block-always'
+  ) {
+    return;
+  }
+  const entry = pendingPermissions.get(requestId);
+  if (!entry) return;
+  const allowed = decision === 'allow-once' || decision === 'allow-always';
+  if (decision === 'allow-always' || decision === 'block-always') {
+    const store = sitePermissions.get(entry.partition);
+    if (store) {
+      const value = allowed ? 'allow' : 'block';
+      for (const key of expandPermissionKeys(entry.permType)) {
+        store.set(`${entry.origin}::${key}`, value);
+      }
+    }
+  }
+  settlePendingPermission(requestId, allowed);
+});
+
+ipcMain.handle('peak:get-memory-metrics', () => {
+  try {
+    const metrics = typeof app.getAppMetrics === 'function' ? app.getAppMetrics() : [];
+    let totalKB = 0;
+    let browserKB = 0;
+    let gpuKB = 0;
+    let rendererKB = 0;
+    const processes = metrics.map((m) => {
+      const ws = (m && m.memory && Number(m.memory.workingSetSize)) || 0;
+      totalKB += ws;
+      if (m.type === 'Browser') browserKB += ws;
+      else if (m.type === 'GPU') gpuKB += ws;
+      else if (m.type === 'Tab') rendererKB += ws;
+      return {
+        pid: m.pid,
+        type: m.type || 'Other',
+        memoryMB: Math.round(ws / 1024),
+      };
+    });
+    return {
+      totalMB: Math.round(totalKB / 1024),
+      browserMB: Math.round(browserKB / 1024),
+      gpuMB: Math.round(gpuKB / 1024),
+      rendererMB: Math.round(rendererKB / 1024),
+      processCount: processes.length,
+      processes: processes.sort((a, b) => b.memoryMB - a.memoryMB).slice(0, 12),
+    };
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('peak:get-cache-size', async (_event, partitionName) => {
+  if (typeof partitionName !== 'string' || !PARTITIONS.includes(partitionName)) {
+    return 0;
+  }
+  try {
+    const target = session.fromPartition(partitionName);
+    if (typeof target.getCacheSize === 'function') {
+      return await target.getCacheSize();
+    }
+    return 0;
+  } catch {
+    return 0;
+  }
+});
+
+ipcMain.handle('peak:clear-cache-only', async (_event, partitionName) => {
+  if (typeof partitionName !== 'string' || !PARTITIONS.includes(partitionName)) {
+    return false;
+  }
+  const target = session.fromPartition(partitionName);
+  await target.clearCache();
+  await target.clearStorageData({
+    storages: ['serviceworkers', 'cachestorage', 'shadercache'],
+  });
+  return true;
+});
+
+ipcMain.handle('peak:clear-site-data', async (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return false;
+  const { partition, origin } = raw;
+  if (typeof partition !== 'string' || !PARTITIONS.includes(partition)) return false;
+  const validOrigin = getOrigin(origin);
+  if (!validOrigin) return false;
+  const target = session.fromPartition(partition);
+  await target.clearStorageData({
+    origin: validOrigin,
+    storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'],
+  });
+  return true;
+});
+
+ipcMain.handle('peak:clear-all-site-data', async (_event, partitionName) => {
+  if (typeof partitionName !== 'string' || !PARTITIONS.includes(partitionName)) {
+    return false;
+  }
+  const target = session.fromPartition(partitionName);
+  await target.clearStorageData();
+  await target.clearCache();
+  return true;
+});
+
+ipcMain.on('peak:cancel-download', (_event, downloadId) => {
+  if (typeof downloadId !== 'string') return;
+  const entry = downloadRegistry.get(downloadId);
+  if (entry && entry.item && typeof entry.item.cancel === 'function') {
+    entry.item.cancel();
+  }
+});
+
+ipcMain.on('peak:show-download-in-folder', (_event, downloadId) => {
+  if (typeof downloadId !== 'string') return;
+  const entry = downloadRegistry.get(downloadId);
+  if (entry && entry.savePath && fs.existsSync(entry.savePath)) {
+    shell.showItemInFolder(entry.savePath);
+  }
+});
+
+function findWebContentsById(id) {
+  if (typeof id !== 'number') return null;
+  const { webContents } = require('electron');
+  return webContents.fromId(id) || null;
+}
+
+ipcMain.on('peak:context-edit-action', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed()) return;
+  if (raw.action === 'cut') wc.cut();
+  else if (raw.action === 'copy') wc.copy();
+  else if (raw.action === 'paste') wc.paste();
+  else if (raw.action === 'selectAll') wc.selectAll();
+});
+
+ipcMain.on('peak:context-download-url', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed()) return;
+  if (typeof raw.url === 'string' && /^https?:\/\//i.test(raw.url)) wc.downloadURL(raw.url);
+});
+
+ipcMain.on('peak:context-inspect', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return;
+  const wc = findWebContentsById(raw.webContentsId);
+  if (!wc || wc.isDestroyed()) return;
+  wc.inspectElement(Number(raw.x) || 0, Number(raw.y) || 0);
+});
+
+ipcMain.on('peak:open-download', (_event, downloadId) => {
+  if (typeof downloadId !== 'string') return;
+  const entry = downloadRegistry.get(downloadId);
+  if (entry && entry.savePath && fs.existsSync(entry.savePath)) {
+    void shell.openPath(entry.savePath);
+  }
+});
+
+ipcMain.handle('peak:clear-private-session', async () => {
+  const priv = session.fromPartition('incognito');
+  await priv.clearStorageData();
+  await priv.clearCache();
+  blockedCounts.set('incognito', 0);
+  const privPerms = sitePermissions.get('incognito');
+  if (privPerms) privPerms.clear();
+  emitBlockedCount('incognito');
+  return true;
+});
+
+ipcMain.on('peak:open-external', (_event, rawUrl) => {
+  if (typeof rawUrl === 'string' && /^https?:\/\//i.test(rawUrl)) {
+    shell.openExternal(rawUrl);
+  }
+});
+
+ipcMain.handle('peak:open-new-window', (_event, rawOptions) => {
+  if (!baseAppUrl) return false;
+  const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {};
+  const profile =
+    opts.profile === 'work' || opts.profile === 'standard' ? opts.profile : undefined;
+  const isPrivate = Boolean(opts.isPrivate);
+  const detached = Boolean(opts.detached);
+  const initialUrl =
+    typeof opts.initialUrl === 'string' && isAllowedWindowUrl(opts.initialUrl)
+      ? opts.initialUrl.trim()
+      : undefined;
+
+  const targetUrl = buildWindowUrl({ profile, initialUrl, isPrivate, detached });
+  if (!targetUrl) return false;
+  createMainWindow(targetUrl, {
+    profile,
+    isPrivate,
+    cascade: true,
+    width: detached ? 1200 : 1360,
+    height: detached ? 800 : 860,
+  });
+  return true;
+});
+
+ipcMain.handle('peak:get-window-count', () => {
+  let count = 0;
+  for (const win of windows) {
+    if (!win.isDestroyed()) count += 1;
+  }
+  return count;
+});
+
+ipcMain.handle('peak:is-default-browser', () => {
+  try {
+    return (
+      Boolean(app.isDefaultProtocolClient('http')) &&
+      Boolean(app.isDefaultProtocolClient('https'))
+    );
+  } catch {
+    return false;
+  }
+});
+
+ipcMain.handle('peak:open-default-apps-settings', async () => {
+  try {
+    if (process.platform === 'win32') {
+      await shell.openExternal('ms-settings:defaultapps');
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+});
+
+function getKnownBrowserBookmarksFiles() {
+  const sources = [];
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA || '';
+    if (local) {
+      sources.push(
+        { id: 'edge', label: 'Microsoft Edge', file: path.join(local, 'Microsoft', 'Edge', 'User Data', 'Default', 'Bookmarks') },
+        { id: 'chrome', label: 'Google Chrome', file: path.join(local, 'Google', 'Chrome', 'User Data', 'Default', 'Bookmarks') },
+        { id: 'brave', label: 'Brave', file: path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Bookmarks') }
+      );
+    }
+  } else if (process.platform === 'darwin') {
+    const home = app.getPath('home');
+    sources.push(
+      { id: 'edge', label: 'Microsoft Edge', file: path.join(home, 'Library', 'Application Support', 'Microsoft Edge', 'Default', 'Bookmarks') },
+      { id: 'chrome', label: 'Google Chrome', file: path.join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'Default', 'Bookmarks') },
+      { id: 'brave', label: 'Brave', file: path.join(home, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser', 'Default', 'Bookmarks') }
+    );
+  } else {
+    const home = app.getPath('home');
+    sources.push(
+      { id: 'edge', label: 'Microsoft Edge', file: path.join(home, '.config', 'microsoft-edge', 'Default', 'Bookmarks') },
+      { id: 'chrome', label: 'Google Chrome', file: path.join(home, '.config', 'google-chrome', 'Default', 'Bookmarks') },
+      { id: 'brave', label: 'Brave', file: path.join(home, '.config', 'BraveSoftware', 'Brave-Browser', 'Default', 'Bookmarks') }
+    );
+  }
+  return sources;
+}
+
+function readAndFlattenChromiumBookmarks(filePath) {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size > 10 * 1024 * 1024) return [];
+  const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  const roots = data && data.roots;
+  if (!roots || typeof roots !== 'object') return [];
+  const out = [];
+  const MAX_ITEMS = 5000;
+
+  const walk = (node, folderPath) => {
+    if (!node || typeof node !== 'object' || out.length >= MAX_ITEMS) return;
+    if (node.type === 'url' && typeof node.url === 'string' && /^https?:\/\//i.test(node.url)) {
+      out.push({
+        title: typeof node.name === 'string' && node.name.trim() ? node.name.trim() : node.url,
+        url: node.url.trim(),
+        folder: folderPath || 'General',
+      });
+      return;
+    }
+    if (Array.isArray(node.children)) {
+      const nextFolder =
+        typeof node.name === 'string' && node.name.trim()
+          ? folderPath
+            ? `${folderPath} / ${node.name.trim()}`
+            : node.name.trim()
+          : folderPath;
+      for (const child of node.children) {
+        if (out.length >= MAX_ITEMS) break;
+        walk(child, nextFolder);
+      }
+    }
+  };
+
+  for (const key of ['bookmark_bar', 'other', 'synced']) {
+    if (roots[key]) {
+      walk(roots[key], '');
+    }
+  }
+  return out;
+}
+
+ipcMain.handle('peak:detect-browser-bookmarks', () => {
+  const detected = [];
+  for (const src of getKnownBrowserBookmarksFiles()) {
+    try {
+      if (fs.existsSync(src.file)) {
+        const items = readAndFlattenChromiumBookmarks(src.file);
+        if (items.length > 0) {
+          detected.push({ id: src.id, label: src.label, count: items.length });
+        }
+      }
+    } catch {
+      // ignore unreadable or locked profile files
+    }
+  }
+  return detected;
+});
+
+ipcMain.handle('peak:read-browser-bookmarks', (_event, browserId) => {
+  if (browserId !== 'edge' && browserId !== 'chrome' && browserId !== 'brave') {
+    return null;
+  }
+  const src = getKnownBrowserBookmarksFiles().find((s) => s.id === browserId);
+  if (!src) return null;
+  try {
+    if (!fs.existsSync(src.file)) return null;
+    const items = readAndFlattenChromiumBookmarks(src.file);
+    return { sourceLabel: src.label, items };
+  } catch {
+    return null;
+  }
+});
+
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() !== 'webview') return;
+
+  contents.once('destroyed', () => {
+    clearPendingForWebContents(contents.id);
+  });
+
+  // Allow OAuth/login popups so window.opener works (e.g. Google Sign-In & AI Studio);
+  // open normal target=_blank links as new tabs inside the SAME Peak window.
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    if (isAuthPopupRequest(url, disposition)) {
+      const ownerWin = getOwnerWindow(contents);
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          minWidth: 380,
+          minHeight: 480,
+          autoHideMenuBar: true,
+          parent: ownerWin && !ownerWin.isDestroyed() ? ownerWin : undefined,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+          },
+        },
+      };
+    }
+    if (/^https?:\/\//i.test(url)) {
+      if (shieldConfig.enabled) {
+        const host = getHostname(url);
+        const st = getGestureState(contents);
+        const now = Date.now();
+        const noRecentGesture = st.tracking && now - st.lastGestureAt > 4000;
+        const tooFast = now - st.lastOpenAt < 800;
+        st.lastOpenAt = now;
+        if (isBlockedHost(host) || hostInSet(popupHostSet, host) || noRecentGesture || tooFast) {
+          const part = 'persist:standard';
+          blockedCounts.set(part, (blockedCounts.get(part) || 0) + 1);
+          emitBlockedCount(part);
+          return { action: 'deny' };
+        }
+      }
+      const ownerWin = getOwnerWindow(contents);
+      if (ownerWin && !ownerWin.isDestroyed()) {
+        ownerWin.webContents.send('peak:open-new-tab', url);
+      } else {
+        shell.openExternal(url);
+      }
+    }
+    return { action: 'deny' };
+  });
+
+  // Track real user clicks/keys so popup ads without a click can be denied
+  try {
+    contents.on('input-event', (_e, input) => {
+      const st = getGestureState(contents);
+      st.tracking = true;
+      if (input && (input.type === 'mouseDown' || input.type === 'keyDown' || input.type === 'rawKeyDown' || input.type === 'touchStart')) {
+        st.lastGestureAt = Date.now();
+      }
+    });
+  } catch {
+    // older Electron: popup guard falls back to rate limit only
+  }
+
+  // Hide ad boxes everywhere + YouTube sponsored cards / auto-skip when enabled & not allowlisted
+  const injectShield = () => {
+    if (!shieldConfig.enabled) return;
+    try {
+      const currentUrl = contents.getURL();
+      if (!/^https?:\/\//i.test(currentUrl)) return;
+      const host = getHostname(currentUrl);
+      const isAllowlisted = shieldConfig.customRules.some(
+        (r) => r.type === 'allow' && hostMatchesDomain(host, r.domain)
+      );
+      if (isAllowlisted) return;
+      contents.insertCSS(GENERIC_AD_CSS).catch(() => {});
+      if (shieldConfig.youtubeSkipEnabled && /^https?:\/\/([a-z0-9-]+\.)?youtube\.com\//i.test(currentUrl)) {
+        contents.insertCSS(YOUTUBE_AD_CSS).catch(() => {});
+        contents.executeJavaScript(YOUTUBE_AD_SKIPPER_JS).catch(() => {});
+      }
+    } catch {
+      // ignore closed webContents
+    }
+  };
+  contents.on('dom-ready', injectShield);
+  contents.on('did-finish-load', injectShield);
+
+  contents.on('before-input-event', (event, input) => {
+  // Ctrl+Shift+K opens the command palette even while a web page has focus
+  // (plain Ctrl+K is left alone because many sites use it)
+  if (input.type === 'keyDown' && (input.control || input.meta) && input.shift && !input.alt && input.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    const palWin = getOwnerWindow(contents);
+    if (palWin && !palWin.isDestroyed()) {
+      palWin.webContents.send('peak:open-internal-page', 'peak://command-palette');
+    }
+    return;
+  }
+  if (input.type === 'keyDown' && (input.control || input.meta) && !input.shift && !input.alt && input.key.toLowerCase() === 'h') {
+    event.preventDefault();
+    const histWin = getOwnerWindow(contents);
+    if (histWin && !histWin.isDestroyed()) {
+      histWin.webContents.send('peak:open-internal-page', 'peak://history');
+    }
+    return;
+  }
+  if (input.type === 'keyDown' && (input.control || input.meta) && !input.shift && !input.alt && input.key.toLowerCase() === 'j') {
+    event.preventDefault();
+    const ownerWin = getOwnerWindow(contents);
+    if (ownerWin && !ownerWin.isDestroyed()) {
+      ownerWin.webContents.send('peak:open-internal-page', 'peak://downloads');
+    }
+  }
+});
+
+  contents.on('context-menu', (event, params) => {
+    event.preventDefault();
+    const ownerWin = getOwnerWindow(contents);
+    if (!ownerWin || ownerWin.isDestroyed()) return;
+    const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : '');
+    ownerWin.webContents.send('peak:page-context-menu', {
+      webContentsId: contents.id,
+      x: Number(params.x) || 0,
+      y: Number(params.y) || 0,
+      linkURL: safeUrl(params.linkURL),
+      srcURL: safeUrl(params.srcURL),
+      mediaType: params.mediaType || 'none',
+      selectionText: typeof params.selectionText === 'string' ? params.selectionText.slice(0, 200) : '',
+      isEditable: Boolean(params.isEditable),
+      editFlags: {
+        canCut: Boolean(params.editFlags && params.editFlags.canCut),
+        canCopy: Boolean(params.editFlags && params.editFlags.canCopy),
+        canPaste: Boolean(params.editFlags && params.editFlags.canPaste),
+        canSelectAll: Boolean(params.editFlags && params.editFlags.canSelectAll),
+      },
+      canGoBack: contents.canGoBack(),
+      canGoForward: contents.canGoForward(),
+    });
+  });
+});
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const incomingUrl = extractLaunchUrlFromArgv(argv);
+    const win = getOwnerWindow(null);
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+      if (incomingUrl) {
+        win.webContents.send('peak:open-new-tab', incomingUrl);
+      }
+    } else if (baseAppUrl && incomingUrl) {
+      createMainWindow(buildWindowUrl({ initialUrl: incomingUrl }));
+    }
+  });
+
+
+let autoUpdaterInitialized = false;
+function initAutoUpdater(mainWindow) {
+  if (autoUpdaterInitialized || !app.isPackaged) return;
+  autoUpdaterInitialized = true;
+
+  let autoUpdater;
+  try {
+    ({ autoUpdater } = require('electron-updater'));
+  } catch (err) {
+    console.error('[auto-updater] failed to load electron-updater:', err && err.message ? err.message : err);
+    return;
+  }
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('error', (err) => {
+    console.error('[auto-updater] error:', err && err.message ? err.message : err);
+  });
+
+  autoUpdater.on('update-downloaded', async (info) => {
+    try {
+      const targetWin = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      const result = await dialog.showMessageBox(targetWin, {
+        type: 'info',
+        title: 'Update Ready',
+        message: `Peak ${info && info.version ? info.version : 'update'} has been downloaded.`,
+        detail: 'Restart now to apply the update.',
+        buttons: ['Restart Now', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (result.response === 0) {
+        autoUpdater.quitAndInstall();
+      }
+    } catch (err) {
+      console.error('[auto-updater] prompt error:', err && err.message ? err.message : err);
+    }
+  });
+
+  autoUpdater.checkForUpdates().catch((err) => {
+    console.error('[auto-updater] check failed:', err && err.message ? err.message : err);
+  });
+}
+
+  app.whenReady()
+    .then(async () => {
+      try {
+        const cleanFallback = getCleanChromeUserAgent(app.userAgentFallback);
+        if (cleanFallback) app.userAgentFallback = cleanFallback;
+      } catch {
+        // ignore
+      }
+
+      // Clear any stale Service Worker / HTTP shell cache so updates appear immediately
+      // (does not affect localStorage bookmarks/vault or webview logins in persist:* partitions)
+      session.defaultSession
+        .clearStorageData({ storages: ['serviceworkers', 'cachestorage'] })
+        .then(() => session.defaultSession.clearCache())
+        .catch(() => {});
+
+      // Shield v2: load cached big blocklist instantly, refresh in background
+      loadBlocklistFromCache();
+      void refreshBlocklistIfStale();
+
+      // Attach real network-level ad blocking to Standard, Work, and Private sessions
+      for (const name of PARTITIONS) {
+        try {
+          installShieldOnSession(session.fromPartition(name), name);
+        } catch (err) {
+          console.error(`Failed to attach Shield to ${name}:`, err);
+        }
+      }
+
+      const devUrl = process.env.PEAK_DEV_URL;
+      if (devUrl && /^http:\/\/(localhost|127\.0\.0\.1):/i.test(devUrl)) {
+        baseAppUrl = devUrl;
+      } else {
+        const started = await startStaticServer();
+        localServer = started.server;
+        baseAppUrl = `http://${HOST}:${started.port}`;
+      }
+      const launchUrl = extractLaunchUrlFromArgv(process.argv);
+      const mainWin = createMainWindow(
+        launchUrl ? buildWindowUrl({ initialUrl: launchUrl }) : baseAppUrl
+      );
+      initAutoUpdater(mainWin);
+
+      app.on('activate', () => {
+        if (BrowserWindow.getAllWindows().length === 0 && baseAppUrl) {
+          createMainWindow(baseAppUrl);
+        }
+      });
+    })
+    .catch((err) => {
+      dialog.showErrorBox(
+        'Peak Browser failed to start',
+        String(err && err.stack ? err.stack : err)
+      );
+      app.quit();
+    });
+}
+
+app.on('window-all-closed', () => {
+  if (localServer) {
+    localServer.close();
+    localServer = null;
+  }
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

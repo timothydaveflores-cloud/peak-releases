@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Peak Browser</string>
+    <string name="search_hint">Search or enter website…</string>
+    <string name="default_home_url">https://www.google.com</string>
+</resources>

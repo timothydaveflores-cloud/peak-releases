@@ -1,0 +1,392 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Default Light Theme — aligned with floresops.com & finance.floresops.com */
+:root {
+  --vesper-canvas: #f8fafc;
+  --vesper-chrome: #f1f5f9;
+  --vesper-surface: #ffffff;
+  --vesper-surface-hover: #f1f5f9;
+  --vesper-border: #e2e8f0;
+  --vesper-border-strong: #cbd5e1;
+  --vesper-text: #0f172a;
+  --vesper-text-muted: #4b5563;
+  --vesper-text-subtle: #64748b;
+  --vesper-accent: #4f46e5;
+  --vesper-accent-hover: #4338ca;
+  --vesper-accent-soft: #eef2ff;
+  --vesper-accent-fg: #ffffff;
+  --vesper-success: #047857;
+  --vesper-warning: #b45309;
+  --vesper-danger: #dc2626;
+  --vesper-radius: 10px;
+  --vesper-radius-sm: 7px;
+  --vesper-font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --vesper-font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+  --vesper-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+.dark {
+  --vesper-canvas: #0b0f17;
+  --vesper-chrome: #111827;
+  --vesper-surface: #161e2e;
+  --vesper-surface-hover: #1e293b;
+  --vesper-border: #263144;
+  --vesper-border-strong: #334155;
+  --vesper-text: #f1f5f9;
+  --vesper-text-muted: #94a3b8;
+  --vesper-text-subtle: #7c8da6;
+  --vesper-accent: #818cf8;
+  --vesper-accent-hover: #a5b4fc;
+  --vesper-accent-soft: rgba(129, 140, 248, 0.16);
+  --vesper-accent-fg: #0f172a;
+  --vesper-success: #34d399;
+  --vesper-warning: #fbbf24;
+  --vesper-danger: #f87171;
+}
+
+/* Private / Incognito Mode palette override */
+[data-private="true"] {
+  --vesper-canvas: #09090d;
+  --vesper-chrome: #11111a;
+  --vesper-surface: #161622;
+  --vesper-surface-hover: #1f1f30;
+  --vesper-border: #29293d;
+  --vesper-border-strong: #3a3a54;
+  --vesper-text: #f0eff7;
+  --vesper-text-muted: #aaa6c0;
+  --vesper-text-subtle: #837e9c;
+  --vesper-accent: #a78bfa;
+  --vesper-accent-hover: #c4b5fd;
+  --vesper-accent-soft: rgba(167, 139, 250, 0.16);
+  --vesper-accent-fg: #0e0c1a;
+}
+
+/* FloresOps Signature Palette (default) */
+[data-theme="floresops"]:not([data-private="true"]) {
+  --vesper-accent: #4f46e5;
+  --vesper-accent-hover: #4338ca;
+  --vesper-accent-soft: #eef2ff;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="floresops"]:not([data-private="true"]) {
+  --vesper-accent: #818cf8;
+  --vesper-accent-hover: #a5b4fc;
+  --vesper-accent-soft: rgba(129, 140, 248, 0.16);
+  --vesper-accent-fg: #0f172a;
+}
+
+/* Additional Accent & Surface Theme Palettes */
+[data-theme="slate"]:not([data-private="true"]) {
+  --vesper-accent: #1d4ed8;
+  --vesper-accent-hover: #1e40af;
+  --vesper-accent-soft: #eff6ff;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="slate"]:not([data-private="true"]) {
+  --vesper-accent: #60a5fa;
+  --vesper-accent-hover: #93c5fd;
+  --vesper-accent-soft: rgba(96, 165, 250, 0.14);
+  --vesper-accent-fg: #0b1120;
+}
+
+[data-theme="nordic"]:not([data-private="true"]) {
+  --vesper-accent: #0369a1;
+  --vesper-accent-hover: #075985;
+  --vesper-accent-soft: #e0f2fe;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="nordic"]:not([data-private="true"]) {
+  --vesper-accent: #38bdf8;
+  --vesper-accent-hover: #7dd3fc;
+  --vesper-accent-soft: rgba(56, 189, 248, 0.14);
+  --vesper-accent-fg: #082f49;
+}
+
+[data-theme="pine"]:not([data-private="true"]) {
+  --vesper-accent: #166534;
+  --vesper-accent-hover: #14532d;
+  --vesper-accent-soft: #dcfce7;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="pine"]:not([data-private="true"]) {
+  --vesper-accent: #4ade80;
+  --vesper-accent-hover: #86efac;
+  --vesper-accent-soft: rgba(74, 222, 128, 0.14);
+  --vesper-accent-fg: #052e16;
+}
+
+[data-theme="copper"]:not([data-private="true"]) {
+  --vesper-accent: #b45309;
+  --vesper-accent-hover: #92400e;
+  --vesper-accent-soft: #fef3c7;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="copper"]:not([data-private="true"]) {
+  --vesper-accent: #fbbf24;
+  --vesper-accent-hover: #fcd34d;
+  --vesper-accent-soft: rgba(251, 191, 36, 0.14);
+  --vesper-accent-fg: #271504;
+}
+
+[data-theme="ink"]:not([data-private="true"]) {
+  --vesper-accent: #111827;
+  --vesper-accent-hover: #1f2937;
+  --vesper-accent-soft: #f3f4f6;
+  --vesper-accent-fg: #ffffff;
+}
+.dark[data-theme="ink"]:not([data-private="true"]) {
+  --vesper-accent: #f3f4f6;
+  --vesper-accent-hover: #e5e7eb;
+  --vesper-accent-soft: rgba(243, 244, 246, 0.14);
+  --vesper-accent-fg: #111827;
+}
+
+/* Signature Full Theme 1: Cream & Olive */
+[data-theme="cream-olive"]:not([data-private="true"]) {
+  --vesper-canvas: #f6f1e4;
+  --vesper-chrome: #ebe3cf;
+  --vesper-surface: #fdfaf2;
+  --vesper-surface-hover: #eee7d4;
+  --vesper-border: #d8d0b8;
+  --vesper-border-strong: #bfb496;
+  --vesper-text: #2a2f1d;
+  --vesper-text-muted: #525840;
+  --vesper-text-subtle: #6e735a;
+  --vesper-accent: #556b2f;
+  --vesper-accent-hover: #445724;
+  --vesper-accent-soft: #e6ecd9;
+  --vesper-accent-fg: #fdfaf2;
+  --vesper-success: #3f6212;
+  --vesper-warning: #a16207;
+  --vesper-danger: #b91c1c;
+}
+.dark[data-theme="cream-olive"]:not([data-private="true"]) {
+  --vesper-canvas: #1a1e14;
+  --vesper-chrome: #22271a;
+  --vesper-surface: #272d1f;
+  --vesper-surface-hover: #313827;
+  --vesper-border: #3d4630;
+  --vesper-border-strong: #515c40;
+  --vesper-text: #f3eee0;
+  --vesper-text-muted: #c7c1aa;
+  --vesper-text-subtle: #9e9984;
+  --vesper-accent: #a8c06f;
+  --vesper-accent-hover: #bdd18a;
+  --vesper-accent-soft: rgba(168, 192, 111, 0.16);
+  --vesper-accent-fg: #1a1e14;
+}
+
+/* Signature Full Theme 2: Honey, Cerulean & Mist */
+[data-theme="honey-cerulean-mist"]:not([data-private="true"]) {
+  --vesper-canvas: #eaf2f6;
+  --vesper-chrome: #dde8ee;
+  --vesper-surface: #f7fbfd;
+  --vesper-surface-hover: #e2edf3;
+  --vesper-border: #c5d6e0;
+  --vesper-border-strong: #d9a441;
+  --vesper-text: #102a38;
+  --vesper-text-muted: #3d5a6a;
+  --vesper-text-subtle: #5a7788;
+  --vesper-accent: #0e749b;
+  --vesper-accent-hover: #0b5d7d;
+  --vesper-accent-soft: #fef3d4;
+  --vesper-accent-fg: #ffffff;
+  --vesper-success: #047857;
+  --vesper-warning: #c27c12;
+  --vesper-danger: #be123c;
+}
+.dark[data-theme="honey-cerulean-mist"]:not([data-private="true"]) {
+  --vesper-canvas: #0c1c26;
+  --vesper-chrome: #122735;
+  --vesper-surface: #173041;
+  --vesper-surface-hover: #1f3d52;
+  --vesper-border: #2a4d64;
+  --vesper-border-strong: #e0a83e;
+  --vesper-text: #edf5f9;
+  --vesper-text-muted: #a8c4d4;
+  --vesper-text-subtle: #7e9eb0;
+  --vesper-accent: #38bdf8;
+  --vesper-accent-hover: #7dd3fc;
+  --vesper-accent-soft: rgba(224, 168, 62, 0.2);
+  --vesper-accent-fg: #082433;
+  --vesper-warning: #f5b942;
+}
+
+/* Signature Full Theme 3: Cyberpunk (Hot Pink, Purple & Electric Blue) */
+[data-theme="cyberpunk"]:not([data-private="true"]) {
+  --vesper-canvas: #f5ecff;
+  --vesper-chrome: #ead9fc;
+  --vesper-surface: #fdfaff;
+  --vesper-surface-hover: #efe3fc;
+  --vesper-border: #d5b4f5;
+  --vesper-border-strong: #a855f7;
+  --vesper-text: #200d38;
+  --vesper-text-muted: #5a3480;
+  --vesper-text-subtle: #7650a3;
+  --vesper-accent: #db1b7f;
+  --vesper-accent-hover: #b81469;
+  --vesper-accent-soft: #e0f2fe;
+  --vesper-accent-fg: #ffffff;
+  --vesper-success: #0284c7;
+  --vesper-warning: #9333ea;
+  --vesper-danger: #e11d48;
+}
+.dark[data-theme="cyberpunk"]:not([data-private="true"]) {
+  --vesper-canvas: #0f081e;
+  --vesper-chrome: #180d30;
+  --vesper-surface: #211240;
+  --vesper-surface-hover: #2d1957;
+  --vesper-border: #43227a;
+  --vesper-border-strong: #38bdf8;
+  --vesper-text: #f9eeff;
+  --vesper-text-muted: #c9b2ea;
+  --vesper-text-subtle: #9a7ec4;
+  --vesper-accent: #ff2d95;
+  --vesper-accent-hover: #ff5cae;
+  --vesper-accent-soft: rgba(56, 189, 248, 0.18);
+  --vesper-accent-fg: #0f081e;
+  --vesper-success: #38bdf8;
+  --vesper-warning: #c084fc;
+  --vesper-danger: #ff4d6d;
+}
+
+/* Signature Full Theme 4: Maroon & Beige */
+[data-theme="maroon-beige"]:not([data-private="true"]) {
+  --vesper-canvas: #efe6d8;
+  --vesper-chrome: #e4d7c4;
+  --vesper-surface: #faf5ec;
+  --vesper-surface-hover: #e8dcc9;
+  --vesper-border: #cbbba3;
+  --vesper-border-strong: #a78d72;
+  --vesper-text: #33161c;
+  --vesper-text-muted: #624143;
+  --vesper-text-subtle: #7f5d5e;
+  --vesper-accent: #7a1f31;
+  --vesper-accent-hover: #5f1624;
+  --vesper-accent-soft: #f2dfe3;
+  --vesper-accent-fg: #faf5ec;
+  --vesper-success: #3f6212;
+  --vesper-warning: #a16207;
+  --vesper-danger: #9f1239;
+}
+.dark[data-theme="maroon-beige"]:not([data-private="true"]) {
+  --vesper-canvas: #1f1215;
+  --vesper-chrome: #2a181c;
+  --vesper-surface: #331d22;
+  --vesper-surface-hover: #41252c;
+  --vesper-border: #553139;
+  --vesper-border-strong: #784852;
+  --vesper-text: #f3e8dc;
+  --vesper-text-muted: #ccb6a6;
+  --vesper-text-subtle: #a48d7e;
+  --vesper-accent: #e0919e;
+  --vesper-accent-hover: #ebb0ba;
+  --vesper-accent-soft: rgba(224, 145, 158, 0.18);
+  --vesper-accent-fg: #241115;
+}
+
+/* Radius preference */
+[data-corners="sharp"] {
+  --vesper-radius: 3px;
+  --vesper-radius-sm: 2px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--vesper-canvas);
+    color: var(--vesper-text);
+    font-family: var(--vesper-font-body);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--vesper-font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--vesper-font-mono);
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    outline-color: var(--vesper-accent);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom scrollbars for browser panes */
+.vesper-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.vesper-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.vesper-scroll::-webkit-scrollbar-thumb {
+  background: var(--vesper-border-strong);
+  border-radius: 9999px;
+}
+.vesper-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--vesper-text-subtle);
+}
+
+/* Hide horizontal scrollbar on tab strip while preserving scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Frosted readable sheet over wallpaper on all Peak internal pages (Bookmarks, Shield, Vault, Themes, etc.) */
+[data-peak-sheet="true"] > div {
+  background-color: transparent !important;
+  padding: 1.5rem 1rem;
+}
+[data-peak-sheet="true"] > div > div {
+  background-color: color-mix(in srgb, var(--vesper-surface) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid color-mix(in srgb, var(--vesper-border) 88%, transparent);
+  border-radius: var(--vesper-radius);
+  box-shadow: 0 18px 44px -18px rgba(0, 0, 0, 0.34);
+}
+@media (min-width: 640px) {
+  [data-peak-sheet="true"] > div {
+    padding: 2rem 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+[data-peak-sidebar-wallpaper="true"] {
+  background-color: color-mix(in srgb, var(--vesper-chrome) 76%, transparent) !important;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}

@@ -532,17 +532,6 @@ export function PageContextMenu({
             <button
               type="button"
               onClick={() => {
-                onTakeScreenshot('copy', menu.webContentsId);
-                onClose();
-              }}
-              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
-            >
-              <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-              Copy screenshot
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 onTakeScreenshot('save', menu.webContentsId);
                 onClose();
               }}

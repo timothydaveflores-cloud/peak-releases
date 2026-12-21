@@ -1,4 +1,4 @@
-# HANDOFF: Peak Browser (FloresOps) - version 3.5.7
+# HANDOFF: Peak Browser (FloresOps) - version 3.5.8
 
 ## Rules for the next LLM
 - User is a "vibe coder": numbered step-by-step instructions, exact PowerShell commands, exact file paths. No fluff, save tokens.
@@ -14,17 +14,13 @@
 - Test: `npm run lint`, `npm run build`, then `npx electron .`.
 - Build installer: `npm run desktop:build` (NOT `npm run dist`) -> `release\PeakBrowserSetup.exe`, `release\PeakBrowserSetup.exe.blockmap`, `release\latest.yml`.
 - GitHub Releases repo: `timothydaveflores-cloud/peak-releases`.
-- Note: `origin` remote is currently unset locally; source commits live on `main` (latest: `8815b89`).
+- Note: `origin` remote is currently unset locally; source commits live on `main`.
 - Note: `net_error -101` (`ERR_CONNECTION_RESET`) lines in Electron console are harmless Chromium/tracker-block background noise.
 
 ## Completed Releases (branch: `main`)
 - **v3.5.6** - Site Passport, per-site permissions, Vault autofill/save prompt, Forget This Site, `vite.config.ts` `import.meta.dirname`.
-- **v3.5.7** (local commit `8815b89`, release assets updated) - Home Tools (Unit Converter + World Time 12h/24h), Home Page setting + Home button, Screenshot actions, right-click Fill from Peak Vault, Tour/Guide updates, plus `PEAK_BLOCK_HOVERCARD_NAV` guard in `electron/main.cjs` for Work-mode Google Sheets.
+- **v3.5.7** (`8815b89`, release assets updated) - Home Tools, Home Page setting + Home button, Screenshot actions, right-click Fill from Peak Vault, Tour/Guide updates, plus `PEAK_BLOCK_HOVERCARD_NAV` guard in `electron/main.cjs`.
+- **v3.5.8** - `navigationHistory` for context menu back/forward, `capturePage` fallback + PNG save flow (removed flaky Copy screenshot / `clipboard.writeImage`), persisted 12h/24h World Time toggle, surfaced screenshot error toast.
 
 ## Out of Scope (for now)
 - Windows code signing, MV3 extension support, Android `.apk` build.
-
-## Queue for v3.5.8
-1. Replace `webContents.canGoBack` / `canGoForward` with `navigationHistory` (Search Image with Google deprecation warning).
-2. Fix Copy Screenshot empty/zero-size guard + add drag-to-crop area capture.
-3. Polish 12h/24h World Time toggle persistence and Home Tools consistency.

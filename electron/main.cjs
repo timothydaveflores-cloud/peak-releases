@@ -7,7 +7,7 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme} = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -1434,9 +1434,9 @@ ipcMain.on('peak:context-print', (_event, raw) => {
 });
 
 ipcMain.handle('peak:capture-page', async (event, raw) => {
+  const opts = raw && typeof raw === 'object' ? raw : {};
+  const mode = opts.mode === 'copy' ? 'copy' : 'save';
   try {
-    const opts = raw && typeof raw === 'object' ? raw : {};
-    const mode = opts.mode === 'copy' ? 'copy' : 'save';
     const ownerWin = BrowserWindow.fromWebContents(event.sender) || getOwnerWindow(null);
     let target = null;
     if (typeof opts.webContentsId === 'number') {
@@ -1449,38 +1449,34 @@ ipcMain.handle('peak:capture-page', async (event, raw) => {
       target = ownerWin.webContents;
     }
     if (!target || target.isDestroyed()) {
-      return { ok: false, mode };
+      return { ok: false, mode, error: 'Target view is not available.' };
     }
-    const image = await target.capturePage();
+    const r = opts.rect && typeof opts.rect === 'object' ? opts.rect : null;
+    const validRect = r && Number.isFinite(r.x) && Number.isFinite(r.y) && Number.isFinite(r.width) && Number.isFinite(r.height) && r.width > 1 && r.height > 1
+      ? { x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)), width: Math.round(r.width), height: Math.round(r.height) }
+      : undefined;
+    const image = validRect ? await target.capturePage(validRect) : await target.capturePage();
     if (!image || image.isEmpty()) {
-      return { ok: false, mode };
-    }
-    if (mode === 'copy') {
-      clipboard.writeImage(image);
-      return { ok: true, mode: 'copy' };
+      return { ok: false, mode, error: 'Could not capture screenshot (empty frame).' };
     }
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const saveDir =
-      downloadSettings && isExistingDir(downloadSettings.defaultDir)
-        ? downloadSettings.defaultDir
-        : app.getPath('downloads');
+    const saveDir = downloadSettings && isExistingDir(downloadSettings.defaultDir) ? downloadSettings.defaultDir : app.getPath('downloads');
     const saveOpts = {
       defaultPath: path.join(saveDir, 'peak-screenshot-' + stamp + '.png'),
       filters: [{ name: 'PNG Image', extensions: ['png'] }],
     };
-    const result =
-      ownerWin && !ownerWin.isDestroyed()
-        ? await dialog.showSaveDialog(ownerWin, saveOpts)
-        : await dialog.showSaveDialog(saveOpts);
+    const result = ownerWin && !ownerWin.isDestroyed()
+      ? await dialog.showSaveDialog(ownerWin, saveOpts)
+      : await dialog.showSaveDialog(saveOpts);
     if (result.canceled || !result.filePath) {
       return { ok: false, mode: 'save', canceled: true };
     }
     fs.writeFileSync(result.filePath, image.toPNG());
     return { ok: true, mode: 'save', filePath: result.filePath };
-  } catch {
-    return { ok: false };
+  } catch (err) {
+    return { ok: false, mode, error: err && err.message ? String(err.message) : 'Could not capture screenshot.' };
   }
-});
+});;
 
 ipcMain.on('peak:context-view-source', (_event, raw) => {
   if (!raw || typeof raw !== 'object' || typeof raw.url !== 'string') return;
@@ -1980,8 +1976,9 @@ app.on('web-contents-created', (_event, contents) => {
         canPaste: Boolean(params.editFlags && params.editFlags.canPaste),
         canSelectAll: Boolean(params.editFlags && params.editFlags.canSelectAll),
       },
-      canGoBack: contents.canGoBack(),
-      canGoForward: contents.canGoForward(),
+      // PEAK_V358_NAV_HISTORY
+      canGoBack: contents.navigationHistory ? contents.navigationHistory.canGoBack() : contents.canGoBack(),
+      canGoForward: contents.navigationHistory ? contents.navigationHistory.canGoForward() : contents.canGoForward(),
     });
   });
 });

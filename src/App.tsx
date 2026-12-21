@@ -738,7 +738,7 @@ export default function App() {
     const capture = window.peakDesktop?.capturePage;
     if (!capture) {
       setScreenshotToast('Screenshots work inside Peak Desktop (.exe).');
-      window.setTimeout(() => setScreenshotToast(null), 2600);
+      window.setTimeout(() => setScreenshotToast(null), 3600);
       return;
     }
     let wcId = webContentsId;
@@ -759,10 +759,10 @@ export default function App() {
       setScreenshotToast(
         mode === 'copy' ? 'Screenshot copied to clipboard.' : 'Screenshot saved as PNG.'
       );
-      window.setTimeout(() => setScreenshotToast(null), 2600);
+      window.setTimeout(() => setScreenshotToast(null), 3600);
     } else if (!res?.canceled) {
-      setScreenshotToast('Could not capture screenshot.');
-      window.setTimeout(() => setScreenshotToast(null), 2600);
+      setScreenshotToast((res as { error?: string } | undefined)?.error || 'Could not capture screenshot.');
+      window.setTimeout(() => setScreenshotToast(null), 3600);
     }
   }, [activeTab.url]);
 

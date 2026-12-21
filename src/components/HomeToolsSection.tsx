@@ -19,6 +19,15 @@ interface HomeToolsSectionProps {
   isDarkPhoto: boolean;
 }
 
+// PEAK_V358_WORLDTIME_12H
+const WORLDTIME_FORMAT_KEY = "peak_worldtime_hour12_v1";
+function readStoredHour12(): boolean {
+  try {
+    return window.localStorage.getItem(WORLDTIME_FORMAT_KEY) === "12h";
+  } catch {
+    return false;
+  }
+}
 type ToolTab = 'converter' | 'worldtime';
 
 interface UnitPairDef {
@@ -300,7 +309,7 @@ function getHourInZone(date: Date, tz: string): number {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
       hour: '2-digit',
-      hour12: false,
+      hour12: readStoredHour12(),
     }).formatToParts(date);
     const h = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
     return h === 24 ? 0 : h;
@@ -361,6 +370,8 @@ export function HomeToolsSection({ hasPhoto, isDarkPhoto }: HomeToolsSectionProp
   const [zones, setZones] = useState<CityZone[]>(loadSavedZones);
   const [cityPicker, setCityPicker] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [clockFormatTick, setClockFormatTick] = useState(0);
+  const use12Hour = clockFormatTick >= 0 ? readStoredHour12() : false;
   const [hourOffset, setHourOffset] = useState(0); // 0 = live current hour
 
   useEffect(() => {
@@ -585,7 +596,22 @@ export function HomeToolsSection({ hasPhoto, isDarkPhoto }: HomeToolsSectionProp
             </div>
           ) : (
             <div className="space-y-3">
-              {/* World Time Buddy toolbar */}
+                            {/* PEAK_V358_WT_TOGGLE_FINAL */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[var(--vesper-text-muted)]">World Time format</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !use12Hour;
+                    try { window.localStorage.setItem(WORLDTIME_FORMAT_KEY, next ? "12h" : "24h"); } catch {}
+                    setClockFormatTick((n) => n + 1);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text)] cursor-pointer"
+                >
+                  {use12Hour ? "12-hour (AM/PM)" : "24-hour"}
+                </button>
+              </div>
+{/* World Time Buddy toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <select

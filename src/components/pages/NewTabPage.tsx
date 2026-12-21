@@ -17,6 +17,7 @@ import type {
 } from '../../types/browser';
 import { isInternalUrl } from '../../data/defaults';
 import { extractDomain } from '../../utils/bookmarks';
+import { HomeToolsSection } from '../HomeToolsSection';
 
 interface NewTabPageProps {
   profileId: ProfileId;
@@ -378,6 +379,9 @@ export function NewTabPage({
             </div>
           )}
         </section>
+
+        {/* Tools: Unit Converter & World Time Buddy */}
+        <HomeToolsSection hasPhoto={hasPhoto} isDarkPhoto={isDarkPhoto} />
       </div>
     </div>
   );

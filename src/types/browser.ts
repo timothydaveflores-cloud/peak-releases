@@ -242,6 +242,12 @@ export interface GpuSettingsState {
   restartRequired: boolean;
 }
 
+export interface HomeSettingsState {
+  mode: 'peak' | 'custom';
+  customUrl: string;
+  useForNewTab: boolean;
+}
+
 export interface DownloadSettingsState {
   defaultDir: string;
   effectiveDir: string;
@@ -313,6 +319,12 @@ export interface PeakDesktopBridge {
   contextInspect?: (webContentsId: number, x: number, y: number) => void;
   contextSavePage?: (webContentsId: number) => void;
   contextPrint?: (webContentsId: number) => void;
+  capturePage?: (options?: { mode?: 'copy' | 'save'; webContentsId?: number }) => Promise<{
+    ok: boolean;
+    mode?: 'copy' | 'save';
+    filePath?: string;
+    canceled?: boolean;
+  }>;
   contextViewSource?: (webContentsId: number, url: string) => void;
   contextCopyImage?: (webContentsId: number, x: number, y: number) => void;
   contextReplaceMisspelling?: (webContentsId: number, word: string) => void;

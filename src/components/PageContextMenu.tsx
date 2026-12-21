@@ -20,6 +20,8 @@ import {
   PictureInPicture2,
   Repeat,
   SpellCheck,
+  KeyRound,
+  Camera,
 } from 'lucide-react';
 import type { PageContextMenuPayload } from '../types/browser';
 
@@ -45,6 +47,10 @@ interface PageContextMenuProps {
   onReplaceMisspelling?: (webContentsId: number, word: string) => void;
   onAddToDictionary?: (webContentsId: number, word: string) => void;
   onMediaAction?: (webContentsId: number, action: 'pip' | 'loop', x: number, y: number) => void;
+  onOpenVaultAutofill?: () => void;
+  vaultUnlocked?: boolean;
+  vaultMatchCount?: number;
+  onTakeScreenshot?: (mode: 'copy' | 'save', webContentsId?: number) => void;
   onInspect: (webContentsId: number, x: number, y: number) => void;
 }
 
@@ -70,6 +76,10 @@ export function PageContextMenu({
   onReplaceMisspelling,
   onAddToDictionary,
   onMediaAction,
+  onOpenVaultAutofill,
+  vaultUnlocked = false,
+  vaultMatchCount = 0,
+  onTakeScreenshot,
   onInspect,
 }: PageContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -342,6 +352,27 @@ export function PageContextMenu({
         </div>
       )}
 
+      {/* Vault Autofill inside editable fields */}
+      {menu.isEditable && onOpenVaultAutofill && (
+        <div className="py-0.5 border-b border-[var(--vesper-border)]">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenVaultAutofill();
+              onClose();
+            }}
+            className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left font-medium cursor-pointer"
+          >
+            <KeyRound className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
+            {vaultUnlocked
+              ? vaultMatchCount > 0
+                ? `Fill from Peak Vault (${vaultMatchCount})`
+                : 'Peak Vault (no match)'
+              : 'Unlock Peak Vault to fill'}
+          </button>
+        </div>
+      )}
+
       {/* Editing & Selection */}
       {(menu.isEditable || selected) && (
         <div className="py-0.5 border-b border-[var(--vesper-border)]">
@@ -495,6 +526,32 @@ export function PageContextMenu({
             <Printer className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
             Print…
           </button>
+        )}
+        {onTakeScreenshot && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                onTakeScreenshot('copy', menu.webContentsId);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Copy screenshot
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onTakeScreenshot('save', menu.webContentsId);
+                onClose();
+              }}
+              className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+              Save screenshot as PNG…
+            </button>
+          </>
         )}
       </div>
 

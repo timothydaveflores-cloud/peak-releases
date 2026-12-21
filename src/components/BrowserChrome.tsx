@@ -41,6 +41,8 @@ import {
   Volume2,
   VolumeX,
   Settings,
+  Home,
+  Camera,
 } from 'lucide-react';
 import type {
   BookmarkCategory,
@@ -104,6 +106,8 @@ interface BrowserChromeProps {
   vaultUnlocked?: boolean;
   vaultMatchCount?: number;
   onOpenSettings?: () => void;
+  onGoHome?: () => void;
+  onTakeScreenshot?: (mode: 'copy' | 'save') => void;
   onNewTab: (url?: string) => void;
   onOpenPage?: (url: string) => void;
   onNavigate: (url: string) => void;
@@ -189,6 +193,8 @@ export function BrowserChrome({
   vaultUnlocked = false,
   vaultMatchCount = 0,
   onOpenSettings,
+  onGoHome,
+  onTakeScreenshot,
   onNewTab,
   onOpenPage,
   onNavigate,
@@ -711,6 +717,17 @@ export function BrowserChrome({
           >
             <RotateCw className="w-3.5 h-3.5" />
           </button>
+          {onGoHome && (
+            <button
+              type="button"
+              onClick={onGoHome}
+              title="Home"
+              aria-label="Home"
+              className="p-2 sm:p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Omnibox / Address Bar */}
@@ -1307,6 +1324,32 @@ export function BrowserChrome({
                     </button>
                   ))}
 
+                  {onTakeScreenshot && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTakeScreenshot('copy');
+                          setMenuOpen(false);
+                        }}
+                        className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                        Copy screenshot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onTakeScreenshot('save');
+                          setMenuOpen(false);
+                        }}
+                        className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                        Save screenshot (PNG)…
+                      </button>
+                    </>
+                  )}
                   {onOpenSettings && (
                     <button
                       type="button"
@@ -1317,7 +1360,7 @@ export function BrowserChrome({
                       className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
                     >
                       <Settings className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                      Downloads &amp; Site Zoom
+                      Settings (Home, Downloads &amp; Zoom)
                     </button>
                   )}
 

@@ -73,8 +73,9 @@ const GUIDE_TOPICS: {
     summary: 'Save logins, emails, notes, and recovery keys encrypted locally on your device—with a password generator and downloadable Recovery Key.',
     steps: [
       'Create a Vault passphrase and save your downloaded peak-recovery-key.txt file somewhere safe (USB drive, cloud notes, or phone).',
+      'Auto-Save: while your Vault is unlocked (never in Private mode), Peak prompts to save or update submitted email/password forms.',
+      'Autofill: click the Key icon in the address bar (or right-click any input → Fill from Peak Vault) to inject saved credentials safely on matching domains.',
       'Forgot your passphrase? Click Forgot passphrase on the unlock screen to restore access with your Recovery Key and set a new passphrase.',
-      'Use the built-in strong password generator, search/filter, quick-copy buttons, auto-lock timer, and Encrypted JSON backup export.',
     ],
     linkUrl: 'peak://vault',
     linkLabel: 'Open Encrypted Vault',
@@ -93,6 +94,20 @@ const GUIDE_TOPICS: {
     ],
     linkUrl: 'peak://themes',
     linkLabel: 'Open Themes & Layout',
+  },
+  {
+    id: 'home-tools-passport',
+    title: 'Peak Home Tools, Site Passport & Screenshots',
+    summary: 'Everyday built-in tools on Peak Home plus per-site controls, zoom, and one-click screenshots.',
+    steps: [
+      'Home Page Preference: Peak Home (peak://newtab) is the default Home page. Click Menu (•••) → Settings to pick a custom URL or toggle whether new tabs use it too.',
+      'Home Tools: convert °C/°F, lb/kg, oz/g, fl oz/mL, cups/mL, gal/L, in/cm, ft/cm, ft/m, mi/km, mph/km/h, tbsp/tsp/mL, and sq ft/m², or compare global cities with the clickable 24-hour World Time grid.',
+      'Site Passport: click the lock icon on the left side of the address bar to toggle Camera/Mic/Location/Notifications/Screen Share, adjust zoom, access Vault logins, or click Forget This Site.',
+      'Screenshots: right-click any web page or open Menu (•••) to Copy screenshot to clipboard or Save screenshot as PNG.',
+      'Reading & Navigation: click the book icon (or press Alt+R) for Reader Mode, hold Ctrl + scroll mouse wheel to zoom (saved per site), and press Ctrl+Shift+A to search open tabs.',
+    ],
+    linkUrl: 'peak://newtab',
+    linkLabel: 'Open Peak Home',
   },
 ];
 
@@ -225,6 +240,8 @@ export function GuidePage({
               { keys: `${modKey} + L`, action: 'Focus and select address bar' },
               { keys: `${modKey} + F`, action: 'Find in page' },
               { keys: `${modKey} + Scroll / + / − / 0`, action: 'Zoom in, zoom out, or reset zoom to 100% (saved per site)' },
+              { keys: `${modKey} + Shift + A`, action: 'Quick Tab Search' },
+              { keys: 'Alt + R', action: 'Open distraction-free Reader Mode' },
               { keys: `${modKey} + Shift + P`, action: 'Toggle Private mode in current window' },
               { keys: `${modKey} + Shift + S`, action: 'Toggle unified Socials Hub' },
               { keys: `${modKey} + Shift + B`, action: 'Toggle bookmarks bar' },

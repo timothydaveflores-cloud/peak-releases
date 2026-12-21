@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { X, FolderOpen, RotateCcw, Minus, Plus, Trash2, Settings } from 'lucide-react';
-import type { DownloadSettingsState, SitePermissionRule } from '../types/browser';
+import { X, FolderOpen, RotateCcw, Minus, Plus, Trash2, Settings, Home } from 'lucide-react';
+import type { DownloadSettingsState, HomeSettingsState, SitePermissionRule } from '../types/browser';
 
 interface SettingsModalProps {
   open: boolean;
+  homeSettings?: HomeSettingsState;
+  onChangeHomeSettings?: (next: HomeSettingsState) => void;
   siteZoomMap: Record<string, number>;
   sitePermissions?: SitePermissionRule[];
   onToggleSitePermission?: (id: string) => void;
@@ -15,6 +17,8 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   open,
+  homeSettings,
+  onChangeHomeSettings,
   siteZoomMap,
   sitePermissions = [],
   onToggleSitePermission,
@@ -89,9 +93,9 @@ export function SettingsModal({
           <div className="flex items-center gap-2">
             <Settings className="w-4 h-4 text-[var(--vesper-accent)]" />
             <div>
-              <h2 className="font-display font-semibold text-sm">Downloads, Zoom &amp; Permissions</h2>
+              <h2 className="font-display font-semibold text-sm">Settings — Home, Downloads &amp; Sites</h2>
               <p className="text-[11px] text-[var(--vesper-text-muted)]">
-                Choose where files save and manage per-site zoom and permissions.
+                Configure your Home page, downloads, per-site zoom, and permissions.
               </p>
             </div>
           </div>
@@ -106,6 +110,66 @@ export function SettingsModal({
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto vesper-scroll p-5 space-y-6">
+          {/* Home Page Section */}
+          {homeSettings && onChangeHomeSettings && (
+            <section className="space-y-3">
+              <h3 className="font-display font-semibold text-xs uppercase tracking-wider text-[var(--vesper-text-subtle)] flex items-center gap-1.5">
+                <Home className="w-3.5 h-3.5" />
+                Home Page
+              </h3>
+              <div className="rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] p-3.5 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onChangeHomeSettings({ ...homeSettings, mode: 'peak' })}
+                    className={`px-3 py-1.5 rounded-[var(--vesper-radius-sm)] border font-medium cursor-pointer ${
+                      homeSettings.mode === 'peak'
+                        ? 'border-[var(--vesper-accent)] bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                        : 'border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
+                    }`}
+                  >
+                    Peak Home (Default)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeHomeSettings({ ...homeSettings, mode: 'custom' })}
+                    className={`px-3 py-1.5 rounded-[var(--vesper-radius-sm)] border font-medium cursor-pointer ${
+                      homeSettings.mode === 'custom'
+                        ? 'border-[var(--vesper-accent)] bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                        : 'border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)]'
+                    }`}
+                  >
+                    Custom URL
+                  </button>
+                </div>
+                {homeSettings.mode === 'custom' && (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={homeSettings.customUrl}
+                      onChange={(e) =>
+                        onChangeHomeSettings({ ...homeSettings, customUrl: e.target.value })
+                      }
+                      placeholder="https://www.google.com"
+                      className="w-full px-3 py-1.5 text-xs font-mono rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                    />
+                    <label className="flex items-center gap-2 text-[11px] text-[var(--vesper-text-muted)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={homeSettings.useForNewTab}
+                        onChange={(e) =>
+                          onChangeHomeSettings({ ...homeSettings, useForNewTab: e.target.checked })
+                        }
+                        className="accent-[var(--vesper-accent)]"
+                      />
+                      Also open this custom URL on new tabs (Ctrl+T)
+                    </label>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Downloads Section */}
           <section className="space-y-3">
             <h3 className="font-display font-semibold text-xs uppercase tracking-wider text-[var(--vesper-text-subtle)]">

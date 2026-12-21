@@ -37,14 +37,24 @@ export const TOUR_STEPS: {
     actionLabel: 'Open Peak Shield',
   },
   {
-    title: 'Encrypted Vault (Local AES-GCM 256-bit)',
-    body: 'Store private notes, recovery keys, or backup credentials encrypted locally on your device using Web Crypto. Export an encrypted JSON backup anytime so you never lose access.',
+    title: 'Site Passport, Zoom & Permissions',
+    body: 'Click the lock icon in the address bar on any site to manage Camera, Mic, Location, Notifications, and Screen Share, adjust zoom (also works with Ctrl + Mouse Wheel), or click Forget This Site to clear cookies and history for just that domain.',
+  },
+  {
+    title: 'Encrypted Vault Autofill & Auto-Save',
+    body: 'When your Vault is unlocked, Peak automatically offers to save or update submitted logins. Click the Key icon in the address bar — or right-click inside any login box and choose Fill from Peak Vault — to autofill securely.',
     targetUrl: 'peak://vault',
     actionLabel: 'Open Encrypted Vault',
   },
   {
-    title: 'Split View, Bookmarks & Socials',
-    body: 'Tile two pages side-by-side with Split View, auto-sort and pin bookmarks on your start page, and open YouTube or Facebook in the responsive Socials Mini View.',
+    title: 'Peak Home Tools, World Time & Screenshots',
+    body: 'Peak Home includes a built-in Unit Converter (temperature, weight, volume, length, speed, kitchen, area) and a World Time Buddy–style 24-hour comparer. Capture any page via Menu (•••) or right-click → Copy / Save screenshot, and customize your Home page in Settings.',
+    targetUrl: 'peak://newtab',
+    actionLabel: 'Open Peak Home',
+  },
+  {
+    title: 'Split View, Reader Mode & Quick Tab Search',
+    body: 'Tile two pages side-by-side with Split View, press Alt+R (or click the book icon) for distraction-free Reader Mode, press Ctrl+Shift+A to search open tabs, and pin bookmarks or folders to the Bookmarks Bar.',
     targetUrl: 'peak://bookmarks',
     actionLabel: 'Open Bookmarks',
   },

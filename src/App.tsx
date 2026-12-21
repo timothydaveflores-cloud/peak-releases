@@ -20,6 +20,7 @@ import type {
   SocialStatusNote,
   TabGroupId,
   ThemePreferences,
+  HomeSettingsState,
   VaultItem,
 } from './types/browser';
 import {
@@ -369,6 +370,22 @@ export default function App() {
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sitePassportOpen, setSitePassportOpen] = useState(false);
+  const [screenshotToast, setScreenshotToast] = useState<string | null>(null);
+  const [homeSettings, setHomeSettings] = useState<HomeSettingsState>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('peak_home_settings_v1') || 'null');
+      if (raw && typeof raw === 'object') {
+        return {
+          mode: raw.mode === 'custom' ? 'custom' : 'peak',
+          customUrl: typeof raw.customUrl === 'string' ? raw.customUrl : 'https://www.google.com',
+          useForNewTab: Boolean(raw.useForNewTab),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { mode: 'peak', customUrl: 'https://www.google.com', useForNewTab: false };
+  });
   const [vaultFillRequest, setVaultFillRequest] = useState<VaultFillRequest | null>(null);
   const [vaultFillNotice, setVaultFillNotice] = useState<{ ok: boolean; message: string } | null>(null);
   const [pendingLoginSave, setPendingLoginSave] = useState<(CapturedLoginPayload & { existingId?: string }) | null>(null);
@@ -697,6 +714,57 @@ export default function App() {
   const handleVaultFillResult = useCallback((ok: boolean, message: string) => {
     setVaultFillNotice({ ok, message });
   }, []);
+
+  const handleChangeHomeSettings = useCallback((next: HomeSettingsState) => {
+    setHomeSettings(next);
+    try {
+      localStorage.setItem('peak_home_settings_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const resolveHomeUrl = useCallback(() => {
+    if (homeSettings.mode === 'custom' && homeSettings.customUrl.trim()) {
+      const trimmed = homeSettings.customUrl.trim();
+      return /^https?:\/\//i.test(trimmed) || isInternalUrl(trimmed)
+        ? trimmed
+        : `https://${trimmed}`;
+    }
+    return 'peak://newtab';
+  }, [homeSettings]);
+
+  const handleTakeScreenshot = useCallback(async (mode: 'copy' | 'save', webContentsId?: number) => {
+    const capture = window.peakDesktop?.capturePage;
+    if (!capture) {
+      setScreenshotToast('Screenshots work inside Peak Desktop (.exe).');
+      window.setTimeout(() => setScreenshotToast(null), 2600);
+      return;
+    }
+    let wcId = webContentsId;
+    if (typeof wcId !== 'number' && !isInternalUrl(activeTab.url)) {
+      const activeEl = document.querySelector('webview:not([style*="display: none"])') as
+        | (HTMLElement & { getWebContentsId?: () => number })
+        | null;
+      if (activeEl && typeof activeEl.getWebContentsId === 'function') {
+        try {
+          wcId = activeEl.getWebContentsId();
+        } catch {
+          // fallback to window capture
+        }
+      }
+    }
+    const res = await capture({ mode, webContentsId: wcId });
+    if (res?.ok) {
+      setScreenshotToast(
+        mode === 'copy' ? 'Screenshot copied to clipboard.' : 'Screenshot saved as PNG.'
+      );
+      window.setTimeout(() => setScreenshotToast(null), 2600);
+    } else if (!res?.canceled) {
+      setScreenshotToast('Could not capture screenshot.');
+      window.setTimeout(() => setScreenshotToast(null), 2600);
+    }
+  }, [activeTab.url]);
 
   const handleLoginCaptured = useCallback(
     (payload: CapturedLoginPayload) => {
@@ -2425,7 +2493,13 @@ export default function App() {
       vaultUnlocked={vaultItems !== null}
       vaultMatchCount={matchingVaultLogins.length}
       onOpenSettings={() => setSettingsOpen(true)}
-      onNewTab={handleNewTab}
+      onGoHome={() => handleNavigate(resolveHomeUrl())}
+      onTakeScreenshot={(mode) => void handleTakeScreenshot(mode)}
+      onNewTab={(u) =>
+        handleNewTab(
+          u ?? (homeSettings.mode === 'custom' && homeSettings.useForNewTab ? resolveHomeUrl() : 'peak://newtab')
+        )
+      }
       onOpenPage={handleOpenInternalPage}
       onNavigate={(u) => handleNavigate(u)}
       onBack={handleBack}
@@ -2588,6 +2662,13 @@ export default function App() {
         onReplaceMisspelling={(wcId, word) => window.peakDesktop?.contextReplaceMisspelling?.(wcId, word)}
         onAddToDictionary={(wcId, word) => window.peakDesktop?.contextAddToDictionary?.(wcId, word)}
         onMediaAction={(wcId, action, x, y) => window.peakDesktop?.contextMediaAction?.(wcId, action, x, y)}
+        onOpenVaultAutofill={() => {
+          setVaultFillNotice(null);
+          setSitePassportOpen(true);
+        }}
+        vaultUnlocked={vaultItems !== null}
+        vaultMatchCount={matchingVaultLogins.length}
+        onTakeScreenshot={(mode, wcId) => void handleTakeScreenshot(mode, wcId)}
         onInspect={(wcId, x, y) => window.peakDesktop?.contextInspect?.(wcId, x, y)}
       />
       <TabSearchModal
@@ -2630,6 +2711,8 @@ export default function App() {
       />
       <SettingsModal
         open={settingsOpen}
+        homeSettings={homeSettings}
+        onChangeHomeSettings={handleChangeHomeSettings}
         siteZoomMap={siteZoomMap}
         sitePermissions={activeProfile.sitePermissions ?? []}
         onToggleSitePermission={handleToggleSitePermission}
@@ -2717,6 +2800,14 @@ export default function App() {
               {pendingLoginSave.existingId ? 'Update Password' : 'Save to Vault'}
             </button>
           </div>
+        </div>
+      )}
+      {screenshotToast && (
+        <div
+          role="status"
+          className="fixed bottom-12 right-5 z-[140] px-3.5 py-2 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] text-xs shadow-xl"
+        >
+          {screenshotToast}
         </div>
       )}
       <OfflineIndicator />

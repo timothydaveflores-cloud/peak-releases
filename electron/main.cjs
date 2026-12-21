@@ -1,4 +1,13 @@
-const { app, BrowserWindow, dialog, ipcMain, session, shell, net, nativeTheme } = require('electron');
+// PEAK_BLOCK_HOVERCARD_NAV
+function isBlockedGoogleHovercardUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || ""));
+    return u.hostname === "contacts.google.com" && u.pathname.includes("/widget/hovercard");
+  } catch {
+    return false;
+  }
+}
+const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -1422,6 +1431,55 @@ ipcMain.on('peak:context-print', (_event, raw) => {
   const wc = findWebContentsById(raw.webContentsId);
   if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
   wc.print({});
+});
+
+ipcMain.handle('peak:capture-page', async (event, raw) => {
+  try {
+    const opts = raw && typeof raw === 'object' ? raw : {};
+    const mode = opts.mode === 'copy' ? 'copy' : 'save';
+    const ownerWin = BrowserWindow.fromWebContents(event.sender) || getOwnerWindow(null);
+    let target = null;
+    if (typeof opts.webContentsId === 'number') {
+      const candidate = findWebContentsById(opts.webContentsId);
+      if (candidate && !candidate.isDestroyed() && candidate.getType() === 'webview') {
+        target = candidate;
+      }
+    }
+    if (!target && ownerWin && !ownerWin.isDestroyed()) {
+      target = ownerWin.webContents;
+    }
+    if (!target || target.isDestroyed()) {
+      return { ok: false, mode };
+    }
+    const image = await target.capturePage();
+    if (!image || image.isEmpty()) {
+      return { ok: false, mode };
+    }
+    if (mode === 'copy') {
+      clipboard.writeImage(image);
+      return { ok: true, mode: 'copy' };
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const saveDir =
+      downloadSettings && isExistingDir(downloadSettings.defaultDir)
+        ? downloadSettings.defaultDir
+        : app.getPath('downloads');
+    const saveOpts = {
+      defaultPath: path.join(saveDir, 'peak-screenshot-' + stamp + '.png'),
+      filters: [{ name: 'PNG Image', extensions: ['png'] }],
+    };
+    const result =
+      ownerWin && !ownerWin.isDestroyed()
+        ? await dialog.showSaveDialog(ownerWin, saveOpts)
+        : await dialog.showSaveDialog(saveOpts);
+    if (result.canceled || !result.filePath) {
+      return { ok: false, mode: 'save', canceled: true };
+    }
+    fs.writeFileSync(result.filePath, image.toPNG());
+    return { ok: true, mode: 'save', filePath: result.filePath };
+  } catch {
+    return { ok: false };
+  }
 });
 
 ipcMain.on('peak:context-view-source', (_event, raw) => {

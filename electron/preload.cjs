@@ -151,6 +151,13 @@ contextBridge.exposeInMainWorld('peakDesktop', {
       ipcRenderer.send('peak:context-print', { webContentsId });
     }
   },
+  capturePage: (options) => {
+    const safeOpts = options && typeof options === 'object' ? {
+      mode: options.mode === 'copy' ? 'copy' : 'save',
+      webContentsId: typeof options.webContentsId === 'number' ? options.webContentsId : undefined,
+    } : { mode: 'save' };
+    return ipcRenderer.invoke('peak:capture-page', safeOpts);
+  },
   contextViewSource: (webContentsId, url) => {
     if (typeof webContentsId === 'number' && typeof url === 'string' && /^https?:\/\//i.test(url)) {
       ipcRenderer.send('peak:context-view-source', { webContentsId, url });

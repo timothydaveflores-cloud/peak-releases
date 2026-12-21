@@ -761,46 +761,93 @@ export function BrowserChrome({
               }}
               placeholder="Search Google or enter URL"
               aria-label="Address bar"
-              className={`w-full pl-9 pr-16 ${
+              className={`w-full pl-9 ${
+                isInternalUrl(activeTab.url)
+                  ? 'pr-3'
+                  : onZoomChange
+                    ? Math.abs(zoomFactor - 1) > 0.01
+                      ? 'pr-44'
+                      : 'pr-36'
+                    : 'pr-16'
+              } ${
                 isCompact ? 'py-1.5 text-xs' : 'py-2 text-[13px]'
               } font-mono rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:bg-[var(--vesper-surface)] focus:outline-none transition-colors`}
             />
-            {!isInternalUrl(activeTab.url) && Math.abs(zoomFactor - 1) > 0.01 && onZoomChange && (
-              <button
-                type="button"
-                onClick={() => onZoomChange(1)}
-                title="Reset zoom to 100% (Ctrl+0)"
-                className="absolute right-9 px-1.5 py-0.5 text-[10px] font-mono tabular-nums rounded bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] hover:opacity-85 cursor-pointer"
-              >
-                {Math.round(zoomFactor * 100)}%
-              </button>
-            )}
-            {!isInternalUrl(activeTab.url) && onOpenReaderMode && (
-              <button
-                type="button"
-                onClick={onOpenReaderMode}
-                title="Reader Mode (Alt+R)"
-                aria-label="Open Reader Mode"
-                className="absolute right-9 p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-accent)] cursor-pointer"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-              </button>
-            )}
             {!isInternalUrl(activeTab.url) && (
-              <button
-                type="button"
-                onClick={onToggleBookmarkCurrent}
-                aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-                className="absolute right-2.5 p-1 rounded hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
-              >
-                <Star
-                  className={`w-3.5 h-3.5 ${
-                    isBookmarked
-                      ? 'fill-[var(--vesper-warning)] text-[var(--vesper-warning)]'
-                      : 'text-[var(--vesper-text-subtle)]'
-                  }`}
-                />
-              </button>
+              <div className="absolute right-2 flex items-center gap-0.5">
+                {onZoomChange && (
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onZoomChange(Math.max(0.5, Number((zoomFactor - 0.1).toFixed(2))))}
+                      title="Zoom out (Ctrl+- or Ctrl+Scroll down)"
+                      aria-label="Zoom out"
+                      className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-text)] cursor-pointer"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onZoomChange(1)}
+                      title="Reset zoom to 100% (Ctrl+0)"
+                      aria-label="Reset zoom to 100%"
+                      className={`min-w-[38px] px-1 py-0.5 text-[10px] font-mono tabular-nums rounded text-center cursor-pointer transition-colors ${
+                        Math.abs(zoomFactor - 1) > 0.01
+                          ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] hover:opacity-85'
+                          : 'text-[var(--vesper-text-subtle)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)]'
+                      }`}
+                    >
+                      {Math.round(zoomFactor * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onZoomChange(Math.min(2.5, Number((zoomFactor + 0.1).toFixed(2))))}
+                      title="Zoom in (Ctrl++ or Ctrl+Scroll up)"
+                      aria-label="Zoom in"
+                      className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-text)] cursor-pointer"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                    {Math.abs(zoomFactor - 1) > 0.01 && (
+                      <button
+                        type="button"
+                        onClick={() => onZoomChange(1)}
+                        title="Reset zoom to 100% (Ctrl+0)"
+                        aria-label="Reset zoom to 100%"
+                        className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-accent)] hover:opacity-85 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                    )}
+                    <span className="w-px h-3.5 bg-[var(--vesper-border)] mx-0.5" aria-hidden="true" />
+                  </div>
+                )}
+                {onOpenReaderMode && (
+                  <button
+                    type="button"
+                    onClick={onOpenReaderMode}
+                    title="Reader Mode (Alt+R)"
+                    aria-label="Open Reader Mode"
+                    className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-accent)] cursor-pointer"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onToggleBookmarkCurrent}
+                  aria-label={isBookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+                  className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                >
+                  <Star
+                    className={`w-3.5 h-3.5 ${
+                      isBookmarked
+                        ? 'fill-[var(--vesper-warning)] text-[var(--vesper-warning)]'
+                        : 'text-[var(--vesper-text-subtle)]'
+                    }`}
+                  />
+                </button>
+              </div>
             )}
           </form>
 

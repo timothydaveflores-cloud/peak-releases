@@ -224,7 +224,7 @@ export function GuidePage({
               { keys: `${modKey} + W`, action: 'Close current tab' },
               { keys: `${modKey} + L`, action: 'Focus and select address bar' },
               { keys: `${modKey} + F`, action: 'Find in page' },
-              { keys: `${modKey} + + / − / 0`, action: 'Zoom in, zoom out, or reset zoom to 100%' },
+              { keys: `${modKey} + Scroll / + / − / 0`, action: 'Zoom in, zoom out, or reset zoom to 100% (saved per site)' },
               { keys: `${modKey} + Shift + P`, action: 'Toggle Private mode in current window' },
               { keys: `${modKey} + Shift + S`, action: 'Toggle unified Socials Hub' },
               { keys: `${modKey} + Shift + B`, action: 'Toggle bookmarks bar' },

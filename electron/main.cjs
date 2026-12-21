@@ -1889,6 +1889,13 @@ app.on('web-contents-created', (_event, contents) => {
   }
 });
 
+  contents.on('zoom-changed', (_event, zoomDirection) => {
+    const zoomWin = getOwnerWindow(contents);
+    if (!zoomWin || zoomWin.isDestroyed()) return;
+    const delta = zoomDirection === 'in' ? 1 : -1;
+    zoomWin.webContents.send('peak:zoom-wheel', delta);
+  });
+
   contents.on('context-menu', (event, params) => {
     event.preventDefault();
     const ownerWin = getOwnerWindow(contents);

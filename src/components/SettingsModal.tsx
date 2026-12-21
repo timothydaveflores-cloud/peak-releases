@@ -192,7 +192,7 @@ export function SettingsModal({
 
             {zoomEntries.length === 0 ? (
               <div className="rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] p-5 text-center text-xs text-[var(--vesper-text-muted)]">
-                No custom zoom levels saved yet. Press <kbd className="font-mono px-1 rounded border border-[var(--vesper-border)]">Ctrl +</kbd> or <kbd className="font-mono px-1 rounded border border-[var(--vesper-border)]">Ctrl −</kbd> on any site to save one.
+                No custom zoom levels saved yet. Hold <kbd className="font-mono px-1 rounded border border-[var(--vesper-border)]">Ctrl</kbd> + scroll mouse wheel (or press <kbd className="font-mono px-1 rounded border border-[var(--vesper-border)]">Ctrl +</kbd> / <kbd className="font-mono px-1 rounded border border-[var(--vesper-border)]">Ctrl −</kbd>) on any site to save one.
               </div>
             ) : (
               <div className="rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] divide-y divide-[var(--vesper-border)]">

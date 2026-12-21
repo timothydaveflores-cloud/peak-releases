@@ -324,6 +324,7 @@ export interface PeakDesktopBridge {
   setDownloadSettings?: (patch: { defaultDir?: string; askEveryTime?: boolean }) => Promise<DownloadSettingsState>;
   pickDownloadFolder?: () => Promise<DownloadSettingsState>;
   openDownloadFolder?: () => Promise<boolean>;
+  onZoomWheel?: (callback: (delta: 1 | -1) => void) => () => void;
   openNewWindow?: (options?: {
     profile?: ProfileId;
     initialUrl?: string;

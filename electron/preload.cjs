@@ -182,6 +182,13 @@ contextBridge.exposeInMainWorld('peakDesktop', {
   setDownloadSettings: (patch) => ipcRenderer.invoke('peak:set-download-settings', patch && typeof patch === 'object' ? { defaultDir: typeof patch.defaultDir === 'string' ? patch.defaultDir : undefined, askEveryTime: typeof patch.askEveryTime === 'boolean' ? patch.askEveryTime : undefined } : {}),
   pickDownloadFolder: () => ipcRenderer.invoke('peak:pick-download-folder'),
   openDownloadFolder: () => ipcRenderer.invoke('peak:open-download-folder'),
+  onZoomWheel: (callback) => {
+    const handler = (_event, delta) => {
+      if (delta === 1 || delta === -1) callback(delta);
+    };
+    ipcRenderer.on('peak:zoom-wheel', handler);
+    return () => ipcRenderer.removeListener('peak:zoom-wheel', handler);
+  },
   openNewWindow: (options) => {
     const safeOpts = options && typeof options === 'object' ? {
       profile: options.profile === 'work' || options.profile === 'standard' ? options.profile : undefined,

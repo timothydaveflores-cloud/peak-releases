@@ -662,6 +662,26 @@ export default function App() {
     []
   );
 
+  // Ctrl + Mouse Wheel zoom inside web pages (forwarded from Electron zoom-changed)
+  useEffect(() => {
+    const offZoom = window.peakDesktop?.onZoomWheel?.((delta) => {
+      applySiteZoom((z) => z + delta * 0.1);
+    });
+    return () => offZoom?.();
+  }, [applySiteZoom]);
+
+  // Ctrl + Mouse Wheel zoom over Peak chrome / internal pages
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.deltaY === 0) return;
+      e.preventDefault();
+      applySiteZoom((z) => z + (e.deltaY < 0 ? 0.1 : -0.1));
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, [applySiteZoom]);
+
   // Inverter-style idle tab sleep scheduler
   useEffect(() => {
     const eco = activeProfile.eco;

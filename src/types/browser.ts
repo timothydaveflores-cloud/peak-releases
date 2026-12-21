@@ -242,6 +242,12 @@ export interface GpuSettingsState {
   restartRequired: boolean;
 }
 
+export interface DownloadSettingsState {
+  defaultDir: string;
+  effectiveDir: string;
+  askEveryTime: boolean;
+}
+
 export interface PageContextMenuPayload {
   webContentsId: number;
   x: number;
@@ -314,6 +320,10 @@ export interface PeakDesktopBridge {
   contextMediaAction?: (webContentsId: number, action: 'pip' | 'loop', x: number, y: number) => void;
   getGpuSettings?: () => Promise<GpuSettingsState>;
   setGpuSettings?: (highPerformanceGpu: boolean) => Promise<GpuSettingsState>;
+  getDownloadSettings?: () => Promise<DownloadSettingsState>;
+  setDownloadSettings?: (patch: { defaultDir?: string; askEveryTime?: boolean }) => Promise<DownloadSettingsState>;
+  pickDownloadFolder?: () => Promise<DownloadSettingsState>;
+  openDownloadFolder?: () => Promise<boolean>;
   openNewWindow?: (options?: {
     profile?: ProfileId;
     initialUrl?: string;

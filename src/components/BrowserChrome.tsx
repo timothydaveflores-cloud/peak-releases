@@ -40,6 +40,7 @@ import {
   ChevronDown,
   Volume2,
   VolumeX,
+  Settings,
 } from 'lucide-react';
 import type {
   BookmarkCategory,
@@ -99,6 +100,7 @@ interface BrowserChromeProps {
   onOpenFind?: () => void;
   onOpenTabSearch?: () => void;
   onOpenReaderMode?: () => void;
+  onOpenSettings?: () => void;
   onNewTab: (url?: string) => void;
   onOpenPage?: (url: string) => void;
   onNavigate: (url: string) => void;
@@ -180,6 +182,7 @@ export function BrowserChrome({
   onOpenFind,
   onOpenTabSearch,
   onOpenReaderMode,
+  onOpenSettings,
   onNewTab,
   onOpenPage,
   onNavigate,
@@ -226,6 +229,8 @@ export function BrowserChrome({
   const [barMenu, setBarMenu] = useState<{ x: number; y: number; bookmarkId: string | null } | null>(null);
   const [openFolderMenu, setOpenFolderMenu] = useState<{ category: BookmarkCategory; x: number; y: number } | null>(null);
   const [renamingBarId, setRenamingBarId] = useState<string | null>(null);
+  const [hoverCard, setHoverCard] = useState<{ tab: BrowserTab; x: number; y: number } | null>(null);
+  const hoverTimerRef = useRef<number | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null);
   const [splitPickerOpen, setSplitPickerOpen] = useState(false);
@@ -416,7 +421,30 @@ export function BrowserChrome({
         key={tab.id}
         role="tab"
         aria-selected={active}
-        onClick={() => onSelectTab(tab.id)}
+        onClick={() => {
+          if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+          setHoverCard(null);
+          onSelectTab(tab.id);
+        }}
+        onMouseEnter={(e) => {
+          if (dragTabId || tabMenu) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = window.setTimeout(() => {
+            const x = vertical
+              ? Math.min(rect.right + 8, window.innerWidth - 292)
+              : Math.max(8, Math.min(rect.left, window.innerWidth - 292));
+            const y = vertical
+              ? Math.max(8, Math.min(rect.top, window.innerHeight - 130))
+              : rect.bottom + 6;
+            setHoverCard({ tab, x, y });
+          }, 380);
+        }}
+        onMouseLeave={() => {
+          if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = null;
+          setHoverCard(null);
+        }}
         draggable={Boolean(onReorderTab)}
         onDragStart={(e) => {
           setDragTabId(tab.id);
@@ -1195,6 +1223,20 @@ export function BrowserChrome({
                     </button>
                   ))}
 
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onOpenSettings();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                      Downloads &amp; Site Zoom
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -1743,6 +1785,49 @@ export function BrowserChrome({
                 )}
               </div>
             </div>
+          </div>
+        );
+      })()}
+
+      {hoverCard && !tabMenu && !dragTabId && (() => {
+        const t = hoverCard.tab;
+        const isInternal = isInternalUrl(t.url);
+        const statuses: string[] = [];
+        if (t.id === activeTab.id) statuses.push('Active');
+        if (t.pinned) statuses.push('Pinned');
+        if (t.audible) statuses.push('Playing audio');
+        if (t.muted) statuses.push('Muted');
+        if (t.sleeping && t.id !== activeTab.id) statuses.push('Sleeping');
+        else if (t.keepAwake && !isInternal) statuses.push('Kept awake');
+        if (t.group) statuses.push(TAB_GROUP_META[t.group].label);
+        return (
+          <div
+            style={{ left: hoverCard.x, top: hoverCard.y }}
+            className="fixed z-[85] w-[280px] pointer-events-none rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl p-3 space-y-1.5"
+          >
+            <div className="flex items-start gap-2">
+              {t.favicon && (
+                <img
+                  src={t.favicon}
+                  alt=""
+                  className="w-4 h-4 rounded-[3px] shrink-0 mt-0.5 object-contain"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                  }}
+                />
+              )}
+              <p className="text-xs font-semibold leading-snug line-clamp-2 break-words">
+                {t.title || getTabDomainLabel(t.url)}
+              </p>
+            </div>
+            <p className="text-[11px] font-mono text-[var(--vesper-text-subtle)] truncate">
+              {isInternal ? t.url : getTabDomainLabel(t.url)}
+            </p>
+            {statuses.length > 0 && (
+              <p className="text-[11px] text-[var(--vesper-accent)] font-medium">
+                {statuses.join(' · ')}
+              </p>
+            )}
           </div>
         );
       })()}

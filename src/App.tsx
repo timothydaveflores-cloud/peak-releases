@@ -59,6 +59,7 @@ import { PageContextMenu } from './components/PageContextMenu';
 import { FindInPageBar } from './components/FindInPageBar';
 import { TabSearchModal } from './components/TabSearchModal';
 import { ReaderModeOverlay, type ReaderArticle } from './components/ReaderModeOverlay';
+import { SettingsModal } from './components/SettingsModal';
 
 const PROFILES_STORAGE_KEY = 'peak_profiles_v1';
 const LEGACY_PROFILES_KEY = 'vesper_profiles_v2';
@@ -364,6 +365,7 @@ export default function App() {
   const [siteZoomMap, setSiteZoomMap] = useState<Record<string, number>>(loadSiteZoomMap);
   const [zoomFactor, setZoomFactor] = useState<number>(1);
   const [tabSearchOpen, setTabSearchOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [readerLoading, setReaderLoading] = useState(false);
   const [readerError, setReaderError] = useState<string | null>(null);
@@ -2197,6 +2199,7 @@ export default function App() {
       onOpenFind={() => setFindOpen(true)}
       onOpenTabSearch={() => setTabSearchOpen(true)}
       onOpenReaderMode={handleOpenReaderMode}
+      onOpenSettings={() => setSettingsOpen(true)}
       onNewTab={handleNewTab}
       onOpenPage={handleOpenInternalPage}
       onNavigate={(u) => handleNavigate(u)}
@@ -2378,6 +2381,38 @@ export default function App() {
         error={readerError}
         article={readerArticle}
         onClose={() => setReaderOpen(false)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        siteZoomMap={siteZoomMap}
+        onChangeSiteZoom={(domain, nextZoom) => {
+          const clamped = Math.min(2.5, Math.max(0.5, Number(nextZoom.toFixed(2))));
+          setSiteZoomMap((prev) => {
+            const copy = { ...prev };
+            if (Math.abs(clamped - 1) < 0.01) delete copy[domain];
+            else copy[domain] = clamped;
+            try {
+              localStorage.setItem(SITE_ZOOM_KEY, JSON.stringify(copy));
+            } catch {
+              // ignore storage errors
+            }
+            return copy;
+          });
+          if (domain === activeDomainKey) {
+            setZoomFactor(clamped);
+          }
+        }}
+        onResetAllZoom={() => {
+          setSiteZoomMap({});
+          setZoomFactor(1);
+          try {
+            localStorage.removeItem(SITE_ZOOM_KEY);
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        onClose={() => setSettingsOpen(false)}
       />
 
       <OfflineIndicator />

@@ -24,6 +24,66 @@ if (initialGpuSettings.highPerformanceGpu) {
   app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 
+function downloadSettingsPath() {
+  return path.join(app.getPath('userData'), 'peak-download-settings.json');
+}
+function isExistingDir(dir) {
+  try {
+    return typeof dir === 'string' && dir.length > 0 && fs.existsSync(dir) && fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function loadDownloadSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(downloadSettingsPath(), 'utf8'));
+    return {
+      defaultDir: typeof s?.defaultDir === 'string' && isExistingDir(s.defaultDir) ? s.defaultDir : '',
+      askEveryTime: Boolean(s && s.askEveryTime),
+    };
+  } catch {
+    return { defaultDir: '', askEveryTime: false };
+  }
+}
+function saveDownloadSettings(next) {
+  const clean = {
+    defaultDir: typeof next.defaultDir === 'string' && isExistingDir(next.defaultDir) ? next.defaultDir : '',
+    askEveryTime: Boolean(next.askEveryTime),
+  };
+  try {
+    fs.writeFileSync(downloadSettingsPath(), JSON.stringify(clean), 'utf8');
+  } catch {
+    // ignore write error
+  }
+  return clean;
+}
+function publicDownloadSettings(cfg) {
+  const effectiveDir = isExistingDir(cfg.defaultDir) ? cfg.defaultDir : app.getPath('downloads');
+  return {
+    defaultDir: cfg.defaultDir,
+    effectiveDir,
+    askEveryTime: Boolean(cfg.askEveryTime),
+  };
+}
+function uniqueDownloadPath(dir, filename) {
+  const safeBase = path.basename(filename || 'download').replace(/[<>:"/\|?*]/g, '_').trim() || 'download';
+  const ext = path.extname(safeBase);
+  const stem = ext ? safeBase.slice(0, -ext.length) : safeBase;
+  let candidate = path.join(dir, safeBase);
+  let i = 1;
+  while (fs.existsSync(candidate) && i < 1000) {
+    candidate = path.join(dir, `${stem} (${i})${ext}`);
+    i += 1;
+  }
+  return candidate;
+}
+let downloadSettings = { defaultDir: '', askEveryTime: false };
+try {
+  downloadSettings = loadDownloadSettings();
+} catch {
+  // default fallback
+}
+
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 47832;
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
@@ -899,6 +959,15 @@ function installShieldOnSession(targetSession, partitionName) {
   targetSession.on('will-download', (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${++downloadSeq}`;
     const filename = item.getFilename() || 'download';
+    const targetDir = isExistingDir(downloadSettings.defaultDir)
+      ? downloadSettings.defaultDir
+      : app.getPath('downloads');
+    const safeFilename = path.basename(filename).replace(/[<>:"/\|?*]/g, '_').trim() || 'download';
+    if (downloadSettings.askEveryTime && typeof item.setSaveDialogOptions === 'function') {
+      item.setSaveDialogOptions({ defaultPath: path.join(targetDir, safeFilename) });
+    } else if (isExistingDir(downloadSettings.defaultDir) && typeof item.setSavePath === 'function') {
+      item.setSavePath(uniqueDownloadPath(downloadSettings.defaultDir, safeFilename));
+    }
     const ownerWin = getOwnerWindow(webContents);
     const emit = (state) => {
       const savePath = item.getSavePath() || '';
@@ -1433,6 +1502,50 @@ ipcMain.handle('peak:get-gpu-settings', () => ({
   activeAtLaunch: initialGpuSettings.highPerformanceGpu,
   restartRequired: currentHighPerformanceGpu !== initialGpuSettings.highPerformanceGpu,
 }));
+
+ipcMain.handle('peak:get-download-settings', () => publicDownloadSettings(downloadSettings));
+
+ipcMain.handle('peak:set-download-settings', (_event, raw) => {
+  if (!raw || typeof raw !== 'object') return publicDownloadSettings(downloadSettings);
+  downloadSettings = saveDownloadSettings({
+    defaultDir: typeof raw.defaultDir === 'string' ? raw.defaultDir : downloadSettings.defaultDir,
+    askEveryTime: typeof raw.askEveryTime === 'boolean' ? raw.askEveryTime : downloadSettings.askEveryTime,
+  });
+  return publicDownloadSettings(downloadSettings);
+});
+
+ipcMain.handle('peak:pick-download-folder', async (event) => {
+  const ownerWin = BrowserWindow.fromWebContents(event.sender) || getOwnerWindow(null);
+  const currentDir = isExistingDir(downloadSettings.defaultDir)
+    ? downloadSettings.defaultDir
+    : app.getPath('downloads');
+  const opts = {
+    title: 'Choose default download folder',
+    defaultPath: currentDir,
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  const result = ownerWin
+    ? await dialog.showOpenDialog(ownerWin, opts)
+    : await dialog.showOpenDialog(opts);
+  if (!result.canceled && result.filePaths && result.filePaths[0] && isExistingDir(result.filePaths[0])) {
+    downloadSettings = saveDownloadSettings({
+      ...downloadSettings,
+      defaultDir: result.filePaths[0],
+    });
+  }
+  return publicDownloadSettings(downloadSettings);
+});
+
+ipcMain.handle('peak:open-download-folder', () => {
+  const dir = isExistingDir(downloadSettings.defaultDir)
+    ? downloadSettings.defaultDir
+    : app.getPath('downloads');
+  if (isExistingDir(dir)) {
+    void shell.openPath(dir);
+    return true;
+  }
+  return false;
+});
 
 ipcMain.handle('peak:set-gpu-settings', (_event, enabled) => {
   currentHighPerformanceGpu = Boolean(enabled);

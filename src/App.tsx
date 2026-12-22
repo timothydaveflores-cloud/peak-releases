@@ -1820,6 +1820,31 @@ export default function App() {
       items.push({ id: `b-${b.id}`, group: 'Bookmarks', label: b.title, hint: b.url, run: () => handleNewTab(b.url) });
     }
     if (!isPrivate) {
+      items.push({
+        id: 'a-snap-save',
+        group: 'Actions',
+        label: 'Save session snapshot',
+        hint: `${currentTabs.length} tabs`,
+        run: () => handleSaveSessionSnapshot(),
+      });
+      const profileSnapshots = sessionSnapshots[profileId] ?? [];
+      for (const snap of profileSnapshots) {
+        const created = new Date(snap.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        items.push({
+          id: `s-restore-${snap.id}`,
+          group: 'Actions',
+          label: `Restore snapshot: ${snap.name}`,
+          hint: `${snap.tabs.length} tabs · ${created}`,
+          run: () => handleRestoreSessionSnapshot(snap.id),
+        });
+        items.push({
+          id: `s-delete-${snap.id}`,
+          group: 'Actions',
+          label: `Delete snapshot: ${snap.name}`,
+          hint: 'Remove saved snapshot',
+          run: () => handleDeleteSessionSnapshot(snap.id),
+        });
+      }
       const seen = new Set<string>();
       for (const h of getHistory(profileId).slice(0, 400)) {
         if (seen.has(h.url)) continue;

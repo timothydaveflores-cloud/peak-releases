@@ -1,4 +1,4 @@
-# HANDOFF: Peak Browser (FloresOps) — v4.0.0 (shipped)
+# HANDOFF: Peak Browser (FloresOps) — v4.0.0 shipped; v4.1.0 in progress
 (Merged: Claude's architecture/design notes + Gemini's latest status + current assistant's 4.0.0 audit/release notes. Inspect real files before editing.)
 
 ## Rules for the next LLM (read first)
@@ -8,7 +8,8 @@
 - Test embedded `executeJavaScript` template strings by evaluating the final runtime string (`eval('`' + raw + '`')` + `new Function(...)`).
 - Keep CRLF line endings; write config files as BOM-free UTF-8 in PowerShell 5.1.
 - Backup before big changes: `robocopy "C:\projects\peak-browser" "C:\projects\peak-browser-backup" /E /XD node_modules dist release`
-- BEFORE ANY TEST RUN: kill every running Peak first, or the new copy silently exits and the OLD installed app shows (looks like "reverted to an old version", fake "bug"). One-liner: `Get-Process Peak -ErrorAction SilentlyContinue | Stop-Process -Force; npm run build; npx electron .`. Symptom of the problem: "Unable to move the cache: Access is denied" errors in PowerShell.
+- BEFORE ANY TEST RUN: kill every running Peak first, or the new copy silently exits and the OLD installed app shows (looks like "reverted to an old version", fake "bug"). One-liner: `Get-Process Peak -ErrorAction SilentlyContinue | Stop-Process -Force; npm run lint; npm run build; npx electron .`. Symptom of the problem: "Unable to move the cache: Access is denied" errors in PowerShell.
+- A recent backup exists at `C:\projects\peak-browser-backup` (robocopy excludes node_modules/dist/release).
 - BEFORE ANY INSTALLER BUILD: bump the version first with `npm version X.Y.Z --no-git-tag-version`. Confirm the `peak-browser@X.Y.Z` line printed by `npm run build`.
 - Verify fixes by what the user sees in the NEW build, not the installed app.
 - User lets the assistant decide design (goal: parity or better vs Arc/Edge/Vivaldi/Brave). Keep user workflow/compliance details out of public release notes.
@@ -25,7 +26,23 @@
 - Sites render in `<webview>` (partitions persist:standard, persist:work, incognito). Idle tabs sleep; active + keep-awake + up to 5 recent awake tabs stay mounted (`mountedWebTabs` in App.tsx; set `.slice(0, 5)` to `.slice(0, 0)` to disable if focus bugs return).
 - Internal pages are lazy-loaded via `React.lazy` + `<React.Suspense>` in `App.tsx` (faster startup).
 
-## Current status: v4.0.0 (committed in `main`)
+## v4.1.0 in progress (partly uncommitted)
+- **Already committed fixes:**
+  - Context menu now closes on left-click anywhere over the page via full-window backdrop (`PageContextMenu.tsx`). Commit `35e8491`.
+  - Site microphone/permission prompt fix: `setPermissionCheckHandler` now returns true for "ask" (so Chromium reaches `setPermissionRequestHandler`), and `speechRecognition`/`audioCapture` map to microphone (`main.cjs`). Commit `35e8491`.
+  - YouTube/tab restart fix: reload keys are per-tab (`tabReloadKeys` in `App.tsx`) instead of a single global `reloadKey` (switching tabs after any reload was remounting webviews and restarting videos). Commit `5fe424d`.
+- **Uncommitted voice search work (do not lose/duplicate):**
+  - Address-bar mic button + listening notice + stop button in `BrowserChrome.tsx`.
+  - IPC `peak:start-voice-search` in `main.cjs` spawning PowerShell script `electron/voice-search.ps1`.
+  - Bridge `startVoiceSearch` in `preload.cjs` + `PeakDesktopBridge` type in `src/types/browser.ts`.
+  - `voice-search.ps1` currently tries WinRT SpeechRecognizer (better accents) then SAPI fallback; WinRT blocked by Windows Online Speech privacy not accepted. Next attempted test was reg add `HKCU\SOFTWARE\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy` HasAccepted=1, then `& "C:\projects\peak-browser\electron\voice-search.ps1"`.
+  - User is Filipino; SAPI mishears accent badly; YouTube/Google voice works for them. Goal: make Peak address-bar voice search usable with their accent (WinRT online first; if still poor, consider local Whisper or other engine).
+- **Other planned v4.1.0 items (user ideas):**
+  - More themes, layout/background images, pastel signature full themes.
+  - End-of-year and end-of-quarter recap (top sites per Standard / Work profile).
+  - Expand Socials Hub sites and consider renaming (socials hub now covers non-social tools; candidate names: Peak Dock / Web Panels / Side Rail — research noted Arc Spaces/Pinned Tabs, Vivaldi Panels, Edge Sidebar).
+
+## Current status: v4.0.0 (shipped)
 - Version 4.0.0 shipped: installer built, GitHub release `4.0.0` published (Latest), floresops.com updated and deployed.
 - **Gmail hovercard fix:** `WebViewport.tsx` ignores `did-navigate-in-page` when `isMainFrame === false` and blocks `contacts.google.com/widget/hovercard`; `loadURL` guard too. Commit `ca80bf9`.
 - **Startup speed:** internal pages lazy-loaded with `React.lazy` + `React.Suspense` (`src/App.tsx`). Commit `6b6c081`.

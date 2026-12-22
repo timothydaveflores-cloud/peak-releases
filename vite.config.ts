@@ -26,7 +26,7 @@ export default defineConfig(() => {
           name: 'Peak — Browser by FloresOps',
           short_name: 'Peak',
           description:
-            'Privacy-first browser workspace by FloresOps with inverter-style idle tab sleep, ad blocking, end-to-end encrypted vault, profiles, and built-in VPN controls.',
+            'Privacy-first desktop browser by FloresOps with idle tab sleep, ad and tracker blocking, end-to-end encrypted vault, profiles, and multi-window support.',
           theme_color: '#4f46e5',
           background_color: '#f8fafc',
           display: 'standalone',

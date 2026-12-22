@@ -119,7 +119,7 @@ export function GuidePage({
 }: GuidePageProps) {
   const [query, setQuery] = useState('');
   const [appVersion, setAppVersion] = useState<string>(
-    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.5.2'
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '4.0.0'
   );
 
   useEffect(() => {

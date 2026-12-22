@@ -40,7 +40,7 @@ export function AboutPage({
   const [notice, setNotice] = useState<string | null>(null);
   const [isDefaultBrowser, setIsDefaultBrowser] = useState<boolean | null>(null);
   const [appVersion, setAppVersion] = useState<string>(
-    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.5.2'
+    typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '4.0.0'
   );
   const [updateInfo, setUpdateInfo] = useState<UpdateStatus | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);

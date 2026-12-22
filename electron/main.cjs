@@ -2215,6 +2215,76 @@ ipcMain.handle('peak:install-update', () => {
     });
 }
 
+ipcMain.handle('peak:google-voice-click-mic', async (_event, webContentsId) => {
+  if (typeof webContentsId !== 'number') return false;
+  const wc = webContents.fromId(webContentsId);
+  if (!wc || wc.isDestroyed()) return false;
+  const win = BrowserWindow.fromWebContents(wc.hostWebContents || wc) || lastFocusedWindow;
+  if (win && !win.isDestroyed()) {
+    try { win.focus(); } catch {}
+  }
+  try { wc.focus(); } catch {}
+  for (let attempt = 0; attempt < 30; attempt++) {
+    if (wc.isDestroyed()) return false;
+    try {
+      const target = await wc.executeJavaScript(`(() => {
+        const isVisible = (el) => {
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          const st = window.getComputedStyle(el);
+          return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity || 1) > 0.05;
+        };
+        const consent = Array.from(document.querySelectorAll('button, div[role="button"], input[type="submit"]')).find((el) => {
+          if (!isVisible(el)) return false;
+          const t = (el.textContent || el.value || '').trim().toLowerCase();
+          return el.id === 'L2AGLb' || /accept all|i agree|reject all/.test(t);
+        });
+        if (consent) {
+          const r = consent.getBoundingClientRect();
+          return { kind: 'consent', x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        const candidates = Array.from(document.querySelectorAll('button, [role="button"], [aria-label], [data-tooltip], div, span'));
+        let mic = null;
+        for (const el of candidates) {
+          if (!isVisible(el)) continue;
+          const label = ((el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('data-tooltip') || '') + ' ' + (el.getAttribute('title') || '') + ' ' + (el.id || '')).toLowerCase();
+          if (/voice|microphone|search by voice|mic/.test(label)) {
+            const r = el.getBoundingClientRect();
+            if (r.width >= 12 && r.width <= 90 && r.height >= 12 && r.height <= 90) {
+              mic = el;
+              break;
+            }
+          }
+        }
+        if (mic) {
+          const r = mic.getBoundingClientRect();
+          return { kind: 'mic', x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+        return { kind: 'wait' };
+      })()`, false);
+      if (target && target.kind === 'consent') {
+        const x = Math.round(target.x), y = Math.round(target.y);
+        wc.sendInputEvent({ type: 'mouseMove', x, y });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
+      }
+      if (target && target.kind === 'mic') {
+        const x = Math.round(target.x), y = Math.round(target.y);
+        wc.sendInputEvent({ type: 'mouseMove', x, y });
+        wc.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+        return true;
+      }
+    } catch {
+      // ignore until webview ready
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  return false;
+});
+
 app.on('window-all-closed', () => {
   if (localServer) {
     localServer.close();

@@ -92,3 +92,4 @@ Default download folder / ask where to save, tab hover previews, import history/
 
 ## Out of scope
 Windows code signing (SmartScreen warns on the unsigned installer: More info -> Run anyway), MV3 extensions, Android .apk, switching page-injection language, raw `javascript:` bookmark parity.
+- Release workflow: Automated via PowerShell (`gh` CLI + `publish-release.ps1` targeting `timothydaveflores-cloud/peak-releases`) instead of manually opening the GitHub releases page and clicking Draft a new release.

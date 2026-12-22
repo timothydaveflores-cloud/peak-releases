@@ -35,9 +35,9 @@ contextBridge.exposeInMainWorld('peakDesktop', {
     ipcRenderer.send('peak:open-external', url);
   },
   onOpenNewTab: (callback) => {
-    const handler = (_event, url) => {
+    const handler = (_event, url, options) => {
       if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
-        callback(url);
+        callback(url, options);
       }
     };
     ipcRenderer.on('peak:open-new-tab', handler);

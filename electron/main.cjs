@@ -1939,7 +1939,8 @@ app.on('web-contents-created', (_event, contents) => {
       const ownerWin = getOwnerWindow(contents);
       if (ownerWin && !ownerWin.isDestroyed()) {
         if (url && url !== 'about:blank') {
-          ownerWin.webContents.send('peak:open-new-tab', url);
+          const isBackground = disposition === 'background-tab' || consumeWebviewCtrl(contents);
+          ownerWin.webContents.send('peak:open-new-tab', url, { activate: !isBackground });
         }
       } else {
         shell.openExternal(url);
@@ -2016,7 +2017,19 @@ app.on('web-contents-created', (_event, contents) => {
   contents.on('did-finish-load', injectShield);
   contents.on('did-frame-finish-load', injectShield);
 
+const webviewCtrlUntil = new WeakMap();
+function markWebviewCtrl(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  webviewCtrlUntil.set(wc, Date.now() + 1500);
+}
+function consumeWebviewCtrl(wc) {
+  if (!wc || wc.isDestroyed()) return false;
+  const until = webviewCtrlUntil.get(wc) || 0;
+  webviewCtrlUntil.delete(wc);
+  return Date.now() <= until;
+}
   contents.on('before-input-event', (event, input) => {
+    if (input && (input.control || input.meta)) markWebviewCtrl(contents);
   // Browser shortcuts must work even while a web page has keyboard focus:
   // forward them to the Peak window instead of letting the page swallow them.
   if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt) {

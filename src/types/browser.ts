@@ -295,7 +295,7 @@ export interface PeakDesktopBridge {
   ) => () => void;
   clearPrivateSession: () => Promise<boolean>;
   openExternal: (url: string) => void;
-  onOpenNewTab?: (callback: (url: string) => void) => () => void;
+  onOpenNewTab?: (callback: (url: string, options?: { activate?: boolean }) => void) => () => void;
   syncSitePermissions?: (
     partition: 'persist:standard' | 'persist:work',
     rules: { origin: string; permission: SitePermissionKey; decision: 'allow' | 'block' }[]

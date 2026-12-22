@@ -1095,27 +1095,59 @@ export default function App() {
 
   // Tab Actions
   const handleNewTab = useCallback(
-    (url: string = 'peak://newtab', explicitTitle?: string) => {
+    (
+      url: string = 'peak://newtab',
+      explicitTitle?: string,
+      options?: { activate?: boolean },
+    ) => {
+      const shouldActivate = options?.activate ?? true;
       if (isBookmarkletUrl(url)) { runBookmarkletInActiveTab(url); return createNewTab("peak://newtab", isPrivate); }
       const normalized = normalizeInternalUrl(url);
       const tab = createNewTab(normalized, isPrivate);
       if (explicitTitle) tab.title = explicitTitle;
       if (isPrivate) {
         setPrivateTabs((prev) => [...prev, tab]);
-        setActivePrivateTabId(tab.id);
+        if (shouldActivate) setActivePrivateTabId(tab.id);
       } else {
         updateCurrentProfile((p) => ({
           ...p,
           tabs: [...p.tabs, tab],
-          activeTabId: tab.id,
+          ...(shouldActivate ? { activeTabId: tab.id } : {}),
         }));
       }
-      if (normalized === 'peak://newtab') {
+      if (shouldActivate && normalized === 'peak://newtab') {
         setAddressFocusSignal((n) => n + 1);
       }
     },
     [isPrivate, updateCurrentProfile]
   );
+
+  // CTRL_CLICK_BACKGROUND_TAB
+  useEffect(() => {
+    const openBackground = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      const isCtrlLeft = e.type === 'click' && e.button === 0 && (e.ctrlKey || e.metaKey);
+      const isMiddle = e.type === 'auxclick' && e.button === 1;
+      if (!isCtrlLeft && !isMiddle) return;
+
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      const href = anchor?.getAttribute('href')?.trim();
+      if (!href || href.startsWith('#') || /^javascript:/i.test(href)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      handleNewTab(href, anchor?.textContent?.trim() || undefined, { activate: false });
+    };
+
+    document.addEventListener('click', openBackground, true);
+    document.addEventListener('auxclick', openBackground, true);
+    return () => {
+      document.removeEventListener('click', openBackground, true);
+      document.removeEventListener('auxclick', openBackground, true);
+    };
+  }, [handleNewTab]);
+
 
   // Focus address bar automatically when launching directly onto New Tab
   useEffect(() => {
@@ -1177,7 +1209,7 @@ export default function App() {
   // Keep same-origin links from pinned sites in-app; open external/auth links as new Peak tabs
   useEffect(() => {
     if (!window.peakDesktop?.onOpenNewTab) return;
-    return window.peakDesktop.onOpenNewTab((url) => {
+    return window.peakDesktop.onOpenNewTab((url, options) => {
       const authHosts = [
         'accounts.google.com',
         'github.com',
@@ -1211,7 +1243,7 @@ export default function App() {
         return;
       }
 
-      handleNewTab(url);
+      handleNewTab(url, undefined, { activate: options?.activate ?? true });
     });
   }, [activeTab.id, activeTab.pinned, activeTab.url, handleNewTab, updateCurrentProfile]);
 
@@ -2667,9 +2699,31 @@ export default function App() {
   // Mount only the active tab PLUS any web tabs explicitly set to Never Sleep (Keep Awake)
   // Plus up to 5 recently used awake tabs, so switching back is instant (no reload)
   const warmTabIdsRef = useRef<Set<string>>(new Set());
+  const bgPreloadIdsRef = useRef<string[]>([]);
   const mountedWebTabs = useMemo(() => {
     warmTabIdsRef.current.add(activeTab.id);
     const webTabs = currentTabs.filter((t) => !isInternalUrl(t.url));
+    const liveIds = new Set(webTabs.map((t) => t.id));
+
+    // Prune closed/sleeping tabs and promote newly seen awake background tabs (cap at 4)
+    const nextBg = bgPreloadIdsRef.current.filter((id) => {
+      if (id === activeTab.id || !liveIds.has(id)) return false;
+      const tab = webTabs.find((t) => t.id === id);
+      return Boolean(tab && !tab.sleeping);
+    });
+    for (const t of webTabs) {
+      if (
+        t.id !== activeTab.id &&
+        !t.sleeping &&
+        !warmTabIdsRef.current.has(t.id) &&
+        !nextBg.includes(t.id) &&
+        nextBg.length < 4
+      ) {
+        nextBg.push(t.id);
+      }
+    }
+    bgPreloadIdsRef.current = nextBg;
+
     const warmIds = webTabs
       .filter(
         (t) =>
@@ -2681,12 +2735,14 @@ export default function App() {
       .sort((a, b) => b.lastVisited - a.lastVisited)
       .slice(0, 5)
       .map((t) => t.id);
+
+    const keepIds = new Set([...warmIds, ...nextBg]);
     return webTabs.filter(
       (t) =>
         t.id === activeTab.id ||
         Boolean(t.keepAwake) ||
         Boolean(t.audible) ||
-        warmIds.includes(t.id)
+        keepIds.has(t.id)
     );
   }, [currentTabs, activeTab.id]);
 

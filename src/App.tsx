@@ -1139,13 +1139,46 @@ export default function App() {
     [currentTabs, activeTab.id, activeTab.url, isPrivate, handleNewTab, updateCurrentProfile]
   );
 
-  // Open target=_blank links inside Peak Desktop websites as new Peak tabs
+  // Keep same-origin links from pinned sites in-app; open external/auth links as new Peak tabs
   useEffect(() => {
     if (!window.peakDesktop?.onOpenNewTab) return;
     return window.peakDesktop.onOpenNewTab((url) => {
+      const authHosts = [
+        'accounts.google.com',
+        'github.com',
+        'login.microsoftonline.com',
+        'appleid.apple.com',
+      ];
+      let isAuthPopup = false;
+      let isSameOrigin = false;
+      try {
+        const target = new URL(url);
+        isAuthPopup = authHosts.some(
+          (host) => target.hostname === host || target.hostname.endsWith(`.${host}`)
+        );
+        if (activeTab.pinned && activeTab.url) {
+          const current = new URL(activeTab.url);
+          isSameOrigin = target.origin === current.origin;
+        }
+      } catch {
+        // Non-standard URLs fall through to handleNewTab
+      }
+
+      if (activeTab.pinned && isSameOrigin && !isAuthPopup) {
+        updateCurrentProfile((profile) => ({
+          ...profile,
+          tabs: profile.tabs.map((tab) =>
+            tab.id === activeTab.id
+              ? { ...tab, url, sleeping: false, lastVisited: Date.now() }
+              : tab
+          ),
+        }));
+        return;
+      }
+
       handleNewTab(url);
     });
-  }, [handleNewTab]);
+  }, [activeTab.id, activeTab.pinned, activeTab.url, handleNewTab, updateCurrentProfile]);
 
 // Listen for webview right-click context menu & Ctrl+J from Electron
   useEffect(() => {

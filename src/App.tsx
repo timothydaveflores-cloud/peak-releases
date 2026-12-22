@@ -97,6 +97,40 @@ const ACTIVE_PROFILE_KEY = 'peak_active_profile_v1';
 const VAULT_STORAGE_KEY = 'vesper_vault_envelope_v1';
 const VAULT_AUTOLOCK_KEY = 'peak_vault_autolock_min_v1';
 const SITE_ZOOM_KEY = 'peak_site_zoom_v1';
+const SESSION_SNAPSHOTS_KEY = 'peak_session_snapshots_v1';
+
+interface SessionSnapshotTab {
+  id: string;
+  title: string;
+  url: string;
+  pinned: boolean;
+  sleeping?: boolean;
+}
+
+interface SessionSnapshot {
+  id: string;
+  name: string;
+  createdAt: number;
+  activeTabId: string;
+  tabs: SessionSnapshotTab[];
+}
+
+type SessionSnapshotMap = Record<string, SessionSnapshot[]>;
+
+function loadSessionSnapshots(): SessionSnapshotMap {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SESSION_SNAPSHOTS_KEY) || '{}') as SessionSnapshotMap;
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSessionSnapshots(next: SessionSnapshotMap): void {
+  try {
+    localStorage.setItem(SESSION_SNAPSHOTS_KEY, JSON.stringify(next));
+  } catch {}
+}
 
 function loadSiteZoomMap(): Record<string, number> {
   try {
@@ -392,6 +426,7 @@ export default function App() {
   });
   const [activePrivateTabId, setActivePrivateTabId] = useState<string>(() => '');
   const [privateNotes, setPrivateNotes] = useState<SocialStatusNote[]>([]);
+  const [sessionSnapshots, setSessionSnapshots] = useState<SessionSnapshotMap>(() => loadSessionSnapshots());
 
   useEffect(() => {
     if (isPrivate && !activePrivateTabId && privateTabs.length > 0) {
@@ -1214,6 +1249,80 @@ export default function App() {
       }
     },
     [isPrivate, updateCurrentProfile]
+  );
+
+  const handleSaveSessionSnapshot = useCallback(
+    (customName?: string) => {
+      if (isPrivate) return;
+      const profileId = activeProfile.id;
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const snapshot: SessionSnapshot = {
+        id: `snap_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: (customName || '').trim() || `Snapshot (${stamp})`,
+        createdAt: Date.now(),
+        activeTabId: activeProfile.activeTabId,
+        tabs: activeProfile.tabs.map((t) => ({
+          id: t.id,
+          title: t.title,
+          url: t.url,
+          pinned: Boolean(t.pinned),
+          sleeping: Boolean(t.sleeping),
+        })),
+      };
+      setSessionSnapshots((prev) => {
+        const current = prev[profileId] ?? [];
+        const next: SessionSnapshotMap = {
+          ...prev,
+          [profileId]: [snapshot, ...current].slice(0, 20),
+        };
+        saveSessionSnapshots(next);
+        return next;
+      });
+    },
+    [activeProfile.activeTabId, activeProfile.id, activeProfile.tabs, isPrivate]
+  );
+
+  const handleRestoreSessionSnapshot = useCallback(
+    (snapshotId: string) => {
+      if (isPrivate) return;
+      const list = sessionSnapshots[activeProfile.id] ?? [];
+      const target = list.find((s) => s.id === snapshotId);
+      if (!target || target.tabs.length === 0) return;
+      const restoredTabs = target.tabs.map((t, idx) => ({
+        ...(activeProfile.tabs[idx] ?? activeProfile.tabs[0]),
+        id: t.id || `tab_${Date.now()}_${idx}`,
+        title: t.title,
+        url: t.url,
+        pinned: t.pinned,
+        sleeping: false,
+        lastVisited: Date.now(),
+      }));
+      const nextActiveId = restoredTabs.some((t) => t.id === target.activeTabId)
+        ? target.activeTabId
+        : restoredTabs[0].id;
+      updateCurrentProfile((p) => ({
+        ...p,
+        tabs: restoredTabs,
+        activeTabId: nextActiveId,
+      }));
+    },
+    [activeProfile.id, activeProfile.tabs, isPrivate, sessionSnapshots, updateCurrentProfile]
+  );
+
+  const handleDeleteSessionSnapshot = useCallback(
+    (snapshotId: string) => {
+      if (isPrivate) return;
+      const profileId = activeProfile.id;
+      setSessionSnapshots((prev) => {
+        const next: SessionSnapshotMap = {
+          ...prev,
+          [profileId]: (prev[profileId] ?? []).filter((s) => s.id !== snapshotId),
+        };
+        saveSessionSnapshots(next);
+        return next;
+      });
+    },
+    [activeProfile.id, isPrivate]
   );
 
   const handleCloseTab = useCallback(

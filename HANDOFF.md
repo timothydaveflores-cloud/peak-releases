@@ -8,6 +8,7 @@
 - Test embedded `executeJavaScript` template strings by evaluating the final runtime string (`eval('`' + raw + '`')` + `new Function(...)`).
 - Keep CRLF line endings; write config files as BOM-free UTF-8 in PowerShell 5.1.
 - Backup before big changes: `robocopy "C:\projects\peak-browser" "C:\projects\peak-browser-backup" /E /XD node_modules dist release`
+- EVERY RELEASE (including patch versions 4.1.0, 4.1.1, 4.1.2, etc.): run backup (`robocopy ...`), build installer (`npm run desktop:build`), publish GitHub release in `timothydaveflores-cloud/peak-releases` with all 3 assets, and update website if needed.
 - BEFORE ANY TEST RUN: kill every running Peak first, or the new copy silently exits and the OLD installed app shows (looks like "reverted to an old version", fake "bug"). One-liner: `Get-Process Peak -ErrorAction SilentlyContinue | Stop-Process -Force; npm run lint; npm run build; npx electron .`. Symptom of the problem: "Unable to move the cache: Access is denied" errors in PowerShell.
 - A recent backup exists at `C:\projects\peak-browser-backup` (robocopy excludes node_modules/dist/release).
 - BEFORE ANY INSTALLER BUILD: bump the version first with `npm version X.Y.Z --no-git-tag-version`. Confirm the `peak-browser@X.Y.Z` line printed by `npm run build`.
@@ -28,6 +29,7 @@
 
 ## v4.1.0 in progress (partly uncommitted)
 - **Already committed fixes:**
+  - Address-bar Google cloud voice search popover (`BrowserChrome.tsx`) with trusted `sendInputEvent` mic auto-click via IPC `peak:google-voice-click-mic` (`main.cjs`, `preload.cjs`, `types/browser.ts`). Commits `2abc91e`, `d01e076`. Works with Filipino accent; direct site navigation supported.
   - Context menu now closes on left-click anywhere over the page via full-window backdrop (`PageContextMenu.tsx`). Commit `35e8491`.
   - Site microphone/permission prompt fix: `setPermissionCheckHandler` now returns true for "ask" (so Chromium reaches `setPermissionRequestHandler`), and `speechRecognition`/`audioCapture` map to microphone (`main.cjs`). Commit `35e8491`.
   - YouTube/tab restart fix: reload keys are per-tab (`tabReloadKeys` in `App.tsx`) instead of a single global `reloadKey` (switching tabs after any reload was remounting webviews and restarting videos). Commit `5fe424d`.

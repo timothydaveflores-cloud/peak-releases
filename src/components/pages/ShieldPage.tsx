@@ -260,7 +260,7 @@ export function ShieldPage({
                   YouTube Ad Hiding &amp; Auto-Skip
                 </p>
                 <p className="text-xs text-[var(--vesper-text-muted)] mt-0.5">
-                  Hides sponsored feed cards and automatically skips/fast-forwards video ads with a 2.5s safety fallback so videos never stall. Allowlisting <code className="font-mono text-[11px]">youtube.com</code> below pauses it too.
+                  Hides sponsored feed cards and automatically skips/fast-forwards video ads with an 8s safety fallback so videos never stall. Allowlisting <code className="font-mono text-[11px]">youtube.com</code> below pauses it too.
                 </p>
               </div>
               <button

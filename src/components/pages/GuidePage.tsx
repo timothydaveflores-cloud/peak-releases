@@ -60,7 +60,7 @@ const GUIDE_TOPICS: {
     title: 'Shield, Permissions & Smart Cache Cleaner',
     summary: 'Real network ad blocking, YouTube ad skipper, Cloudflare DoH, camera/mic prompts, and a cache cleaner that keeps you signed in.',
     steps: [
-      'Peak blocks known ad/tracker networks, hides YouTube feed ads, auto-skips video ads with a 2.5s safety fallback, and lets you add custom allow/block rules.',
+      'Peak blocks known ad/tracker networks, hides YouTube feed ads, auto-skips video ads with an 8s safety fallback, and lets you add custom allow/block rules.',
       'Camera, microphone, screen share, location, and notifications are blocked by default until you approve them inside Peak\'s prompt.',
       'Cache & Cookies Cleaner balance: use "Clear Cache Only (Keeps Logins)" to free disk space without signing out, "Clear Cookies for One Site Only" for one glitchy site, or "Wipe Logins" for a full reset.',
     ],

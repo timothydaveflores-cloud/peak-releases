@@ -32,7 +32,7 @@ export const TOUR_STEPS: {
   },
   {
     title: 'Real Shield & Encrypted DNS',
-    body: 'Peak Desktop blocks known ad & tracker networks, auto-skips YouTube ads with a 2.5s safety fallback, supports custom allow/block domains, and offers optional Cloudflare DNS-over-HTTPS.',
+    body: 'Peak Desktop blocks known ad & tracker networks, auto-skips YouTube ads with an 8s safety fallback, supports custom allow/block domains, and offers optional Cloudflare DNS-over-HTTPS.',
     targetUrl: 'peak://shield',
     actionLabel: 'Open Peak Shield',
   },

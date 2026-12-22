@@ -270,6 +270,32 @@ function canSleepTab(
   return true;
 }
 
+// PEAK_BOOKMARKLET_RUNNER
+function isBookmarkletUrl(raw: string): boolean {
+  return /^\s*(?:https?:\/\/)?javascript:/i.test(raw);
+}
+function decodeBookmarkletPercent(input: string): string {
+  return input.replace(/%[0-9A-Fa-f]{2}/g, (hex) => {
+    try {
+      return decodeURIComponent(hex);
+    } catch {
+      return hex;
+    }
+  });
+}
+function extractBookmarkletCode(raw: string): string {
+  const stripped = raw.replace(/^\s*(?:https?:\/\/)?javascript:/i, "").trim();
+  if (!/%[0-9A-Fa-f]{2}/.test(stripped)) return stripped;
+  const once = decodeBookmarkletPercent(stripped);
+  if (!/%[0-9A-Fa-f]{2}/.test(once)) return once;
+  return decodeBookmarkletPercent(once);
+}
+function toBase64Utf8(code: string): string {
+  const bytes = new TextEncoder().encode(code);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
 export default function App() {
   const launchOpts = useMemo<LaunchOptions>(() => readLaunchOptions(), []);
   const isDetachedWindow = launchOpts.detached;
@@ -999,6 +1025,7 @@ export default function App() {
   // Tab Actions
   const handleNewTab = useCallback(
     (url: string = 'peak://newtab', explicitTitle?: string) => {
+      if (isBookmarkletUrl(url)) { runBookmarkletInActiveTab(url); return createNewTab("peak://newtab", isPrivate); }
       const normalized = normalizeInternalUrl(url);
       const tab = createNewTab(normalized, isPrivate);
       if (explicitTitle) tab.title = explicitTitle;
@@ -1465,8 +1492,39 @@ export default function App() {
     [isPrivate, profileId]
   );
 
+  const runBookmarkletInActiveTab = useCallback((rawCode: string): boolean => {
+    if (!isBookmarkletUrl(rawCode) && !rawCode.trim()) return false;
+    const code = extractBookmarkletCode(rawCode);
+    if (!code) return false;
+    const candidates = Array.from(document.querySelectorAll("webview")) as Array<
+      HTMLElement & {
+        dataset: DOMStringMap;
+        executeJavaScript?: (js: string, userGesture?: boolean) => Promise<unknown>;
+      }
+    >;
+    const activeEl =
+      candidates.find((el) => el.isConnected && el.dataset.tabId === activeTab.id && getComputedStyle(el).display !== "none") ||
+      candidates.find((el) => el.isConnected && el.dataset.tabId === activeTab.id) ||
+      candidates.find((el) => el.isConnected && getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0) ||
+      null;
+    if (!activeEl || typeof activeEl.executeJavaScript !== "function") {
+      setScreenshotToast("No live webview found for active tab.");
+      window.setTimeout(() => setScreenshotToast(null), 3200);
+      return false;
+    }
+    const b64 = toBase64Utf8(code);
+    const loader = `(() => { const bin = atob(${JSON.stringify(b64)}); const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i); const srcCode = new TextDecoder().decode(bytes); (0, eval)(srcCode); })()`;
+    void activeEl.executeJavaScript(loader, true).catch((err: unknown) => {
+      console.error("[Peak Bookmarklet]", err);
+      const msg = err instanceof Error ? err.message : String(err || "Script error");
+      setScreenshotToast(`Bookmarklet error: ${msg.slice(0, 140)}`);
+      window.setTimeout(() => setScreenshotToast(null), 5000);
+    });
+    return true;
+  }, [activeTab.id]);
   const handleNavigate = useCallback(
     (rawUrl: string, explicitTitle?: string) => {
+      if (isBookmarkletUrl(rawUrl)) { runBookmarkletInActiveTab(rawUrl); return; }
       const url = normalizeInternalUrl(rawUrl);
       const title = resolveTabTitle(url, explicitTitle);
 
@@ -2616,6 +2674,9 @@ export default function App() {
         onAddNote={handleAddSocialNote}
         onDeleteNote={handleDeleteSocialNote}
         onOpenInTab={(u, title) => handleNewTab(u, title)}
+                activeTabTitle={activeTab.title}
+                activeTabUrl={activeTab.url}
+                onRunBookmarklet={(code) => runBookmarkletInActiveTab(code)}
       />
 
       <TourOverlay

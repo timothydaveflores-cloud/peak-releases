@@ -48,7 +48,7 @@ export const TOUR_STEPS: {
   },
   {
     title: 'Peak Home Tools, World Time & Screenshots',
-    body: 'Peak Home includes a built-in Unit Converter (temperature, weight, volume, length, speed, kitchen, area) and a World Time Buddy–style 24-hour comparer. Capture any page via Menu (•••) or right-click → Copy / Save screenshot, and customize your Home page in Settings.',
+    body: 'Peak Home includes a built-in Unit Converter (temperature, weight, volume, length, speed, kitchen, area) and a World Time Buddy–style 24-hour comparer. Capture any page via Menu (•••) or right-click → Save screenshot, and customize your Home page in Settings.',
     targetUrl: 'peak://newtab',
     actionLabel: 'Open Peak Home',
   },

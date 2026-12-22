@@ -1329,17 +1329,6 @@ export function BrowserChrome({
                       <button
                         type="button"
                         onClick={() => {
-                          onTakeScreenshot('copy');
-                          setMenuOpen(false);
-                        }}
-                        className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
-                      >
-                        <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                        Copy screenshot
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
                           onTakeScreenshot('save');
                           setMenuOpen(false);
                         }}

@@ -29,6 +29,9 @@ interface SocialsDrawerProps {
   notes: SocialStatusNote[];
   profileId?: ProfileId;
   isPrivate: boolean;
+  activeTabTitle?: string;
+  activeTabUrl?: string;
+  onRunBookmarklet?: (code: string) => boolean;
   onUpdateAccount: (id: SocialPlatformId, patch: Partial<SocialAccount>) => void;
   onAddNote: (note: Omit<SocialStatusNote, 'id' | 'timestamp'>) => void;
   onDeleteNote: (id: string) => void;
@@ -81,6 +84,9 @@ export function SocialsDrawer({
   notes,
   profileId = 'standard',
   isPrivate,
+  activeTabTitle = "",
+  activeTabUrl = "",
+  onRunBookmarklet,
   onUpdateAccount,
   onAddNote,
   onDeleteNote,
@@ -101,6 +107,70 @@ export function SocialsDrawer({
   const [floating, setFloating] = useState(false);
   const [editingId, setEditingId] = useState<SocialPlatformId | null>(null);
   const [handleDraft, setHandleDraft] = useState('');
+  // PEAK_SOCIALS_OPS_UPGRADE
+  const [mutedIds, setMutedIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem("peak_socials_muted_v1") || "[]"); } catch { return []; }
+  });
+  const [scriptDraft, setScriptDraft] = useState<string>(() => {
+    try { return localStorage.getItem("peak_edd_bookmarklet_v1") || ""; } catch { return ""; }
+  });
+  const [scriptStatus, setScriptStatus] = useState<string>("");
+  // PEAK_BOOKMARKLET_PRESETS_V1
+  const [presetName, setPresetName] = useState<string>("");
+  const [editingPresetId, setEditingPresetId] = useState<string | null>(null);
+  const [scriptPresets, setScriptPresets] = useState<Array<{ id: string; name: string; code: string }>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("peak_bookmarklet_presets_v1") || "[]");
+      return Array.isArray(raw) ? raw.filter((x) => x && typeof x.name === "string" && typeof x.code === "string") : [];
+    } catch { return []; }
+  });
+  const persistPresets = (next: Array<{ id: string; name: string; code: string }>) => {
+    setScriptPresets(next);
+    try { localStorage.setItem("peak_bookmarklet_presets_v1", JSON.stringify(next)); } catch {}
+  };
+  const handleSavePreset = () => {
+    const code = scriptDraft.trim();
+    if (!code) return;
+    const name = (presetName.trim() || `Script ${scriptPresets.length + 1}`).slice(0, 60);
+    if (editingPresetId) {
+      persistPresets(scriptPresets.map((pr) => (pr.id === editingPresetId ? { ...pr, name, code } : pr)));
+      setEditingPresetId(null);
+    } else {
+      persistPresets([{ id: `bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, code }, ...scriptPresets]);
+    }
+    setPresetName("");
+    setScriptStatus(`Saved "${name}".`);
+  };
+  const handleImportBookmarkHtml = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const html = String(reader.result || "");
+      const matches = [...html.matchAll(/<A[^>]*HREF="(javascript:[^"]+)"[^>]*>([^<]+)<\/A>/gi)];
+      if (!matches.length) { setScriptStatus("No javascript: bookmarklets found in HTML."); return; }
+      const existingCodes = new Set(scriptPresets.map((x) => x.code.trim()));
+      const imported = matches
+        .map((m, idx) => ({
+          id: `imp-${Date.now()}-${idx}`,
+          name: m[2].replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim().slice(0, 60),
+          code: m[1].replace(/&amp;/g, "&").replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim(),
+        }))
+        .filter((item) => item.code && !existingCodes.has(item.code.trim()));
+      if (!imported.length) { setScriptStatus("All bookmarklets already imported."); return; }
+      persistPresets([...imported, ...scriptPresets]);
+      setScriptStatus(`Imported ${imported.length} bookmarklets.`);
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  };
+  const toggleMute = (id: string) => {
+    setMutedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try { localStorage.setItem("peak_socials_muted_v1", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const [noteContent, setNoteContent] = useState('');
   const [notePlatform, setNotePlatform] = useState<SocialPlatformId>('facebook');
   const [noteKind, setNoteKind] = useState<SocialStatusNote['kind']>('status');
@@ -466,7 +536,14 @@ export function SocialsDrawer({
                                 <Bell className="w-3 h-3" />
                               )}
                             </button>
-                            <button
+                                                          <button
+                                type="button"
+                                onClick={() => toggleMute(acc.id)}
+                                className="text-[11px] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] cursor-pointer mr-2"
+                              >
+                                {mutedIds.includes(acc.id) ? "Muted" : "Mute"}
+                              </button>
+<button
                               type="button"
                               onClick={() => onUpdateAccount(acc.id, { connected: false })}
                               className="text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-danger)] cursor-pointer"
@@ -548,7 +625,105 @@ export function SocialsDrawer({
               </div>
 
               {/* Composer */}
-              <form onSubmit={handleSubmitNote} className="mb-4 space-y-2">
+                                          <div className="mb-4 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)]/80 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-[11px] font-semibold text-[var(--vesper-text)]">Bookmarklet Library ({scriptPresets.length})</span>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-[10px] px-2 py-0.5 rounded border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer">
+                      Import HTML
+                      <input type="file" accept=".html,.htm" onChange={handleImportBookmarkHtml} className="hidden" />
+                    </label>
+                    {activeTabUrl && !activeTabUrl.startsWith("peak://") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const line = `${activeTabTitle || "Page"} — ${activeTabUrl}`;
+                          void navigator.clipboard?.writeText?.(line);
+                          setScriptStatus("Copied active tab link to clipboard.");
+                        }}
+                        className="text-[10px] px-2 py-0.5 rounded border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                      >
+                        + Copy tab URL
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {scriptPresets.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto pr-0.5">
+                    {scriptPresets.map((pr) => (
+                      <div key={pr.id} className="inline-flex items-center rounded border border-[var(--vesper-border)] bg-[var(--vesper-surface)] overflow-hidden">
+                        <button
+                          type="button"
+                          title={`Run ${pr.name}`}
+                          onClick={() => {
+                            const ok = onRunBookmarklet ? onRunBookmarklet(pr.code) : false;
+                            setScriptStatus(ok ? `Ran "${pr.name}".` : "Open a web tab first.");
+                          }}
+                          className="px-2 py-0.5 text-[10px] font-medium text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                        >
+                          {pr.name}
+                        </button>
+                        <button
+                          type="button"
+                          title="Load into editor"
+                          onClick={() => { setEditingPresetId(pr.id); setPresetName(pr.name); setScriptDraft(pr.code); }}
+                          className="px-1.5 py-0.5 text-[9px] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] border-l border-[var(--vesper-border)] cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          title="Delete preset"
+                          onClick={() => persistPresets(scriptPresets.filter((x) => x.id !== pr.id))}
+                          className="px-1.5 py-0.5 text-[9px] text-[var(--vesper-text-muted)] hover:text-red-400 border-l border-[var(--vesper-border)] cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <input
+                  type="text"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder="Preset name (e.g. Log TM Alert, 2. Log EDD Review)"
+                  className="w-full px-2.5 py-1 text-[11px] rounded border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text)]"
+                />
+                <textarea
+                  rows={3}
+                  value={scriptDraft}
+                  onChange={(e) => {
+                    setScriptDraft(e.target.value);
+                    try { localStorage.setItem("peak_edd_bookmarklet_v1", e.target.value); } catch {}
+                  }}
+                  placeholder="Paste javascript:... or Retool script here"
+                  className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text)]"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-[var(--vesper-text-muted)] truncate">{scriptStatus || "Saved presets run in active webview"}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleSavePreset}
+                      className="px-2 py-1 text-[11px] font-medium rounded border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                    >
+                      {editingPresetId ? "Update" : "Save preset"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const ok = onRunBookmarklet ? onRunBookmarklet(scriptDraft) : false;
+                        setScriptStatus(ok ? "Injected into active tab." : "Open a web tab first.");
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-medium rounded bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] cursor-pointer"
+                    >
+                      Run script
+                    </button>
+                  </div>
+                </div>
+              </div>
+<form onSubmit={handleSubmitNote} className="mb-4 space-y-2">
                 <textarea
                   rows={3}
                   value={noteContent}

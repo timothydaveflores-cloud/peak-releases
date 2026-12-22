@@ -103,7 +103,7 @@ const GUIDE_TOPICS: {
       'Home Page Preference: Peak Home (peak://newtab) is the default Home page. Click Menu (•••) → Settings to pick a custom URL or toggle whether new tabs use it too.',
       'Home Tools: convert °C/°F, lb/kg, oz/g, fl oz/mL, cups/mL, gal/L, in/cm, ft/cm, ft/m, mi/km, mph/km/h, tbsp/tsp/mL, and sq ft/m², or compare global cities with the clickable 24-hour World Time grid.',
       'Site Passport: click the lock icon on the left side of the address bar to toggle Camera/Mic/Location/Notifications/Screen Share, adjust zoom, access Vault logins, or click Forget This Site.',
-      'Screenshots: right-click any web page or open Menu (•••) to Copy screenshot to clipboard or Save screenshot as PNG.',
+      'Screenshots: right-click any web page or open Menu (•••) to Save a screenshot as PNG.',
       'Reading & Navigation: click the book icon (or press Alt+R) for Reader Mode, hold Ctrl + scroll mouse wheel to zoom (saved per site), and press Ctrl+Shift+A to search open tabs.',
     ],
     linkUrl: 'peak://newtab',

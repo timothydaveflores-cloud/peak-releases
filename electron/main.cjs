@@ -314,7 +314,7 @@ const YOUTUBE_AD_SKIPPER_JS = `
     if (!pill || !pill.isConnected) {
       pill = document.createElement('div');
       pill.id = 'peak-skip-pill';
-      pill.textContent = 'Peak Shield · Skipping ad…';
+      pill.textContent = 'Peak Shield \u00b7 Skipping ad\u2026';
       pill.style.cssText = [
         'position:absolute',
         'top:14px',
@@ -359,7 +359,7 @@ const YOUTUBE_AD_SKIPPER_JS = `
           (player.classList.contains('ad-showing') ||
             player.classList.contains('ad-interrupting') ||
             document.querySelector(
-              '.ytp-ad-player-overlay-layout, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-persistent-progress-bar-container'
+              '.ytp-ad-player-overlay-layout, .ytp-ad-player-overlay, .ytp-ad-preview-container, .ytp-ad-text, .ytp-ad-persistent-progress-bar-container, .ytp-ad-badge, .ytp-ad-simple-ad-badge, .ytp-ad-duration-remaining, .ytp-ad-skip-button-container, .ytp-ad-image-overlay, .ytp-ad-module .video-ads'
             ))
       );
 
@@ -367,7 +367,7 @@ const YOUTUBE_AD_SKIPPER_JS = `
       // (A broad selector used to hit YouTube's "Skip navigation" link and steal focus from the search box.)
       if (adShowing && player) {
         const skipBtn = player.querySelector(
-          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, .ytp-skip-ad button, button[id^="skip-button"]'
+          '.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button, .ytp-ad-skip-button-slot button, .ytp-ad-skip-button-container button, .ytp-skip-ad button, button[id^="skip-button"]'
         );
         if (skipBtn && skipBtn.offsetParent !== null) {
           skipBtn.click();
@@ -381,7 +381,7 @@ const YOUTUBE_AD_SKIPPER_JS = `
           timedOutForThisAd = false;
           lastSeekedDuration = -1;
         }
-        // Safety fallback: if YouTube holds the ad > 2.5s (buffering/server-side), show the player normally
+        // Safety fallback: if YouTube holds the ad > 8s (buffering/server-side), show the player normally
         if (now - adStartedAt > 8000) {
           if (!timedOutForThisAd) {
             timedOutForThisAd = true;
@@ -416,10 +416,15 @@ const YOUTUBE_AD_SKIPPER_JS = `
     }
   };
 
+  let observedNode = null;
+  const observer = new MutationObserver(tick);
   const attachObserver = () => {
     const player = document.querySelector('#movie_player');
     if (!player) return false;
-    new MutationObserver(tick).observe(player, {
+    if (player === observedNode) return true;
+    try { observer.disconnect(); } catch {}
+    observedNode = player;
+    observer.observe(player, {
       attributes: true,
       attributeFilter: ['class'],
       childList: true,
@@ -428,9 +433,9 @@ const YOUTUBE_AD_SKIPPER_JS = `
     return true;
   };
 
-  let observed = attachObserver();
+  attachObserver();
   setInterval(() => {
-    if (!observed) observed = attachObserver();
+    attachObserver();
     tick();
   }, 250);
 })();
@@ -1888,9 +1893,32 @@ app.on('web-contents-created', (_event, contents) => {
       );
       if (isAllowlisted) return;
       contents.insertCSS(GENERIC_AD_CSS).catch(() => {});
-      if (shieldConfig.youtubeSkipEnabled && /^https?:\/\/([a-z0-9-]+\.)?youtube\.com\//i.test(currentUrl)) {
-        contents.insertCSS(YOUTUBE_AD_CSS).catch(() => {});
-        contents.executeJavaScript(YOUTUBE_AD_SKIPPER_JS).catch(() => {});
+      const isYouTubeUrl = (u) =>
+        /^https?:\/\/([a-z0-9-]+\.)?(youtube\.com|youtube-nocookie\.com)\//i.test(String(u || ''));
+      if (shieldConfig.youtubeSkipEnabled) {
+        if (isYouTubeUrl(currentUrl)) {
+          contents.insertCSS(YOUTUBE_AD_CSS).catch(() => {});
+          contents.executeJavaScript(YOUTUBE_AD_SKIPPER_JS).catch(() => {});
+        }
+        try {
+          const mainFrame = contents.mainFrame;
+          const frames = mainFrame && mainFrame.framesInSubtree ? mainFrame.framesInSubtree : [];
+          for (const frame of frames) {
+            if (!frame || frame === mainFrame) continue;
+            if (!isYouTubeUrl(frame.url)) continue;
+            frame.executeJavaScript(YOUTUBE_AD_SKIPPER_JS).catch(() => {});
+            const cssJson = JSON.stringify(YOUTUBE_AD_CSS);
+            frame
+              .executeJavaScript(
+                '(() => { if (window.__peakYtCss) return; window.__peakYtCss = true; const s = document.createElement("style"); s.textContent = ' +
+                  cssJson +
+                  '; document.documentElement.appendChild(s); })();'
+              )
+              .catch(() => {});
+          }
+        } catch {
+          // ignore subframe injection errors
+        }
       }
     } catch {
       // ignore closed webContents
@@ -1898,6 +1926,7 @@ app.on('web-contents-created', (_event, contents) => {
   };
   contents.on('dom-ready', injectShield);
   contents.on('did-finish-load', injectShield);
+  contents.on('did-frame-finish-load', injectShield);
 
   contents.on('before-input-event', (event, input) => {
   // Browser shortcuts must work even while a web page has keyboard focus:

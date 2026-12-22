@@ -1,4 +1,4 @@
-# HANDOFF: Peak Browser (FloresOps) - v3.5.9, next target v4.0.0
+# HANDOFF: Peak Browser (FloresOps) - v3.6.0 (committed), next target v4.0.0
 (Merged: Claude's architecture/design notes + Gemini's latest status. Where they disagree, Gemini's status wins, but inspect real files before editing.)
 
 ## Rules for the next LLM (read first)
@@ -8,6 +8,9 @@
 - Test embedded `executeJavaScript` template strings by evaluating the final runtime string (`eval('`' + raw + '`')` + `new Function(...)`).
 - Keep CRLF line endings; write config files as BOM-free UTF-8 in PowerShell 5.1.
 - Backup before big changes: `robocopy "C:\projects\peak-browser" "C:\projects\peak-browser-backup" /E /XD node_modules dist release`
+- BEFORE ANY TEST RUN: kill every running Peak first, or the new copy silently exits and the OLD installed app shows (looks like "reverted to an old version", fake "bug"). One-liner: `Get-Process Peak -ErrorAction SilentlyContinue | Stop-Process -Force; npm run build; npx electron .`. Symptom of the problem: "Unable to move the cache: Access is denied" errors in PowerShell.
+- BEFORE ANY INSTALLER BUILD: bump the version first with `npm version X.Y.Z --no-git-tag-version` (package.json had been stuck at 3.5.7 while 3.5.8/3.5.9 were released, which broke the About page version and confuses the auto-updater). Confirm the `peak-browser@X.Y.Z` line printed by `npm run build`.
+- Verify fixes by what the user sees in the NEW build, not the installed app.
 - User lets the assistant decide design (goal: parity or better vs Arc/Edge/Vivaldi/Brave). Keep user workflow/compliance details out of public release notes.
 
 ## Project
@@ -37,15 +40,24 @@
 - Ad skipper must only click skip buttons INSIDE the player while an ad shows (broad "Skip" selector hit "Skip navigation" and stole focus from YouTube search).
 - Address-bar focus effect must depend only on `addressFocusSignal`, not `activeTab.url`.
 
-## Known bugs to fix first
-1. About page shows a stale hard-coded version (3.5.7 now; earlier 3.2.0). Make it read `window.peakDesktop.getUpdateStatus().currentVersion` (fallback: Vite `__APP_VERSION__` define from package.json) and add a "Check for updates" button (open `peak://updates` or call `checkForUpdates()`). Search all of `src` for other hard-coded versions (`Get-ChildItem -Recurse src | Select-String "3.5"`).
-2. Stale "Copy screenshot" item in the `...` overflow menu (removed from right-click in v3.5.8). Remove it or align with save-only PNG flow.
+## Fixed in 3.6.0 (committed `90b753b`)
+- Package version set to 3.6.0 (About page now shows the real version and has a working Check for updates button; AboutPage.tsx reads the version from the desktop bridge).
+- Removed the stale "Copy screenshot" item from the `...` menu (BrowserChrome.tsx); Guide and Tour text now say "Save screenshot (PNG)" only. `onTakeScreenshot('copy')` support still exists in App.tsx (unused in UI; can be cleaned up in the 4.0 audit).
+- Old handoff files HANDOFF-3.3.0/3.4.1/3.5.0.md deleted from the repo.
 
 ## Goal v4.0.0 (stability, speed, polish)
 - Careful code audit and safe cleanup (do not break tabs, vault, bookmarks, webview flows).
 - Speed: startup, tab switching, `<webview>` lifecycle/targeting, UI transitions.
 - Shield audit: newer YouTube ad formats and dynamic embeds.
 - Verify before building (some may already exist): fuller right-click (Save page as, Print, View source, Bookmark this page, private-window link, Copy image, Search image, PiP/Loop/Save video, spelling), tab sound icon + mute, never sleep tabs playing media, optional pause video in hidden tabs, laptop GPU switch (`force_high_performance_gpu` behind a setting).
+
+## Release checklist (do before shipping 4.0.0; keep all of these in sync)
+1. `package.json` version bumped (`npm version X.Y.Z --no-git-tag-version`).
+2. About page (Support, Donate & Legal): version text, links, support/legal copy.
+3. User Guide (`GuidePage.tsx`) and Quick Tour (`TourOverlay.tsx`): add/remove features to match the release; no mention of removed features.
+4. GitHub release (peak-releases): tag = version, release notes, 3 assets (`PeakBrowserSetup.exe`, `.blockmap`, `latest.yml`), not draft.
+5. Website floresops.com Peak card text/download link; PWA manifest text in `vite.config.ts`.
+6. `HANDOFF.md` updated and committed.
 
 ## Later ideas
 Default download folder / ask where to save, tab search + hover previews, reader mode, import history/passwords from Chrome/Edge.

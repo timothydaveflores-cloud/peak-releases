@@ -38,22 +38,12 @@ import { BrowserChrome } from './components/BrowserChrome';
 import { SocialsDrawer } from './components/SocialsDrawer';
 import { NewTabPage } from './components/pages/NewTabPage';
 import { WebViewport } from './components/pages/WebViewport';
-import { BookmarksPage } from './components/pages/BookmarksPage';
-import { ShieldPage } from './components/pages/ShieldPage';
-import { EcoPage } from './components/pages/EcoPage';
-import { VaultPage } from './components/pages/VaultPage';
-import { ThemesPage } from './components/pages/ThemesPage';
-import { GuidePage } from './components/pages/GuidePage';
-import { AboutPage } from './components/pages/AboutPage';
 import { SplitViewPane } from './components/SplitViewPane';
 import { TourOverlay } from './components/TourOverlay';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PeakPageBackdrop, useWallpaperState } from './components/PeakPageBackdrop';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { DownloadsBar } from './components/DownloadsBar';
-import { DownloadsPage } from './components/pages/DownloadsPage';
-import { HistoryPage } from './components/pages/HistoryPage';
-import { UpdatesPage } from './components/pages/UpdatesPage';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { recordNavigation, getHistory } from './utils/history';
 import { PageContextMenu } from './components/PageContextMenu';
@@ -63,6 +53,38 @@ import { ReaderModeOverlay, type ReaderArticle } from './components/ReaderModeOv
 import { SitePassportModal } from './components/SitePassportModal';
 import type { CapturedLoginPayload, VaultFillRequest } from './components/pages/WebViewport';
 import { SettingsModal } from './components/SettingsModal';
+
+// Internal pages load only when opened (faster startup)
+const BookmarksPage = React.lazy(() =>
+  import('./components/pages/BookmarksPage').then((m) => ({ default: m.BookmarksPage }))
+);
+const ShieldPage = React.lazy(() =>
+  import('./components/pages/ShieldPage').then((m) => ({ default: m.ShieldPage }))
+);
+const EcoPage = React.lazy(() =>
+  import('./components/pages/EcoPage').then((m) => ({ default: m.EcoPage }))
+);
+const VaultPage = React.lazy(() =>
+  import('./components/pages/VaultPage').then((m) => ({ default: m.VaultPage }))
+);
+const ThemesPage = React.lazy(() =>
+  import('./components/pages/ThemesPage').then((m) => ({ default: m.ThemesPage }))
+);
+const GuidePage = React.lazy(() =>
+  import('./components/pages/GuidePage').then((m) => ({ default: m.GuidePage }))
+);
+const AboutPage = React.lazy(() =>
+  import('./components/pages/AboutPage').then((m) => ({ default: m.AboutPage }))
+);
+const DownloadsPage = React.lazy(() =>
+  import('./components/pages/DownloadsPage').then((m) => ({ default: m.DownloadsPage }))
+);
+const HistoryPage = React.lazy(() =>
+  import('./components/pages/HistoryPage').then((m) => ({ default: m.HistoryPage }))
+);
+const UpdatesPage = React.lazy(() =>
+  import('./components/pages/UpdatesPage').then((m) => ({ default: m.UpdatesPage }))
+);
 
 const PROFILES_STORAGE_KEY = 'peak_profiles_v1';
 const LEGACY_PROFILES_KEY = 'vesper_profiles_v2';
@@ -2424,7 +2446,7 @@ export default function App() {
         wallpaper={wallpaper}
         variant={route === 'peak://newtab' ? 'newtab' : 'sheet'}
       >
-        {page}
+        <React.Suspense fallback={<div className="flex-1 min-h-0" />}>{page}</React.Suspense>
       </PeakPageBackdrop>
     );
   };

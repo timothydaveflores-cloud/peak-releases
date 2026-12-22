@@ -498,7 +498,7 @@ export function BrowserChrome({
         } ${
           vertical
             ? `w-full px-2.5 ${isCompact ? 'py-1.5' : 'py-2'} rounded-[var(--vesper-radius-sm)]`
-            : `${isCompact ? 'h-8 px-2.5' : 'h-9 px-3'} max-w-[220px] min-w-[104px] rounded-t-[var(--vesper-radius-sm)] border-r border-[var(--vesper-border)]/70 ${groupMeta ? groupMeta.bar : ''}`
+            : `${isCompact ? 'h-8 px-2.5' : 'h-9 px-3'} max-w-[220px] min-w-[44px] flex-1 basis-0 overflow-hidden rounded-t-[var(--vesper-radius-sm)] border-r border-[var(--vesper-border)]/70 ${groupMeta ? groupMeta.bar : ''}`
         } ${
           active
             ? 'bg-[var(--vesper-surface)] text-[var(--vesper-text)] font-medium shadow-sm'

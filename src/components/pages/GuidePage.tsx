@@ -243,7 +243,7 @@ export function GuidePage({
               { keys: `${modKey} + Shift + A`, action: 'Quick Tab Search' },
               { keys: 'Alt + R', action: 'Open distraction-free Reader Mode' },
               { keys: `${modKey} + Shift + P`, action: 'Toggle Private mode in current window' },
-              { keys: `${modKey} + Shift + S`, action: 'Toggle unified Socials Hub' },
+              { keys: `${modKey} + Shift + S`, action: 'Toggle Web Panels' },
               { keys: `${modKey} + Shift + B`, action: 'Toggle bookmarks bar' },
             ].map((s) => (
               <div

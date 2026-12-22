@@ -435,7 +435,7 @@ export function AboutPage({
             <div>
               <h3 className="font-semibold text-[var(--vesper-text)]">1. No Tracking or Analytics</h3>
               <p className="mt-1">
-                Peak does not run third-party advertising pixels, behavioral analytics, or background telemetry. Your browsing history, bookmarks, themes, Eco settings, and Socials notes remain exclusively on your own device in browser local storage.
+                Peak does not run third-party advertising pixels, behavioral analytics, or background telemetry. Your browsing history, bookmarks, themes, Eco settings, and Web Panels notes remain exclusively on your own device in browser local storage.
               </p>
             </div>
 
@@ -476,7 +476,7 @@ export function AboutPage({
               <div className="space-y-1">
                 <h2 className="font-display font-semibold text-sm">Portable Profile Backup & Restore</h2>
                 <p className="text-xs text-[var(--vesper-text-muted)]">
-                  Move both Standard and Work profiles (bookmarks, themes, tab layout, Eco sleep rules, Shield lists, and Socials) across Windows, macOS, Android, and iOS.
+                  Move both Standard and Work profiles (bookmarks, themes, tab layout, Eco sleep rules, Shield lists, and Web Panels) across Windows, macOS, Android, and iOS.
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">

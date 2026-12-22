@@ -463,7 +463,7 @@ export function ThemesPage({
               <div>
                 <p className="text-xs font-semibold">Simple Mode (Minimal Toolbar)</p>
                 <p className="text-xs text-[var(--vesper-text-muted)]">
-                  Hide Tabs &amp; Sleep, Split, and Socials buttons into the Menu (•••) for a calmer view.
+                  Hide Tabs &amp; Sleep, Split, and Panels buttons into the Menu (•••) for a calmer view.
                 </p>
               </div>
               <button

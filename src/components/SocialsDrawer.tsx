@@ -308,7 +308,7 @@ export function SocialsDrawer({
 
   return (
     <aside
-      aria-label="Unified mini socials status window"
+      aria-label="Unified mini Web Panels status window"
       className={`${containerClasses} flex flex-col bg-[var(--vesper-surface)] text-[var(--vesper-text)] overflow-hidden`}
     >
       {/* Header */}
@@ -326,7 +326,7 @@ export function SocialsDrawer({
           )}
           <div className="min-w-0">
             <h2 className="font-display font-semibold text-sm leading-tight truncate">
-              {liveAccount ? `${liveAccount.name} Mini View` : 'Socials Hub'}
+              {liveAccount ? `${liveAccount.name} Mini View` : 'Web Panels'}
             </h2>
             <p className="text-[11px] text-[var(--vesper-text-muted)] mt-0.5 tabular-nums truncate">
               {liveAccount
@@ -385,7 +385,7 @@ export function SocialsDrawer({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close socials hub"
+            aria-label="Close Web Panels"
             className="p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

@@ -315,7 +315,7 @@ export function NewTabPage({
                 onClick={onOpenSocials}
                 className={sectionMutedLinkClass}
               >
-                Socials hub
+                Web Panels
               </button>
               <button
                 type="button"

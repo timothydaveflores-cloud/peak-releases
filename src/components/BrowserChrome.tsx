@@ -1251,8 +1251,8 @@ export function BrowserChrome({
               <button
                 type="button"
                 onClick={onToggleSocials}
-                title="Socials Hub"
-                aria-label="Toggle Socials Hub"
+                title="Web Panels"
+                aria-label="Toggle Web Panels"
                 className={`hidden sm:flex px-2.5 py-1.5 rounded-[var(--vesper-radius-sm)] text-xs font-medium items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   socialsOpen
                     ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
@@ -1260,7 +1260,7 @@ export function BrowserChrome({
                 }`}
               >
                 <MessageSquare className="w-4 h-4" />
-                <span className="hidden lg:inline">Socials</span>
+                <span className="hidden lg:inline">Panels</span>
               </button>
             </>
           )}
@@ -1521,7 +1521,7 @@ export function BrowserChrome({
                     className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
                   >
                     <MessageSquare className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                    {socialsOpen ? 'Hide Socials Hub' : 'Open Socials Hub'}
+                    {socialsOpen ? 'Hide Web Panels' : 'Open Web Panels'}
                   </button>
 
                   {onOpenFind && (

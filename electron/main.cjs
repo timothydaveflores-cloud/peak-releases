@@ -7,7 +7,7 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme, webContents} = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, session, shell, net, nativeTheme, webContents} = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -978,6 +978,34 @@ function installShieldOnSession(targetSession, partitionName) {
     });
   });
 
+  if (typeof targetSession.setDisplayMediaRequestHandler === 'function') {
+    targetSession.setDisplayMediaRequestHandler(async (request, callback) => {
+      try {
+        const wc = request.frame && request.frame.hostWebContents ? request.frame.hostWebContents : null;
+        const origin = getOrigin((request && request.securityOrigin) || (wc && wc.getURL && wc.getURL()) || '');
+        if (origin) {
+          const saved = evaluatePermissionRules(partitionName, origin, ['display-capture']);
+          if (saved === 'block') { callback({}); return; }
+        }
+        const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 480, height: 270 }, fetchWindowIcons: true });
+        if (!sources || !sources.length) { callback({}); return; }
+        const ownerWin = getOwnerWindow(wc);
+        const items = sources.map((s, idx) => ({ idx, name: s.name, isScreen: String(s.id || '').startsWith('screen:'), thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : '' }));
+        const chosenIdx = await new Promise((resolve) => {
+          let done = false;
+          const finish = (v) => { if (!done) { done = true; resolve(v); } };
+          const picker = new BrowserWindow({ width: 840, height: 560, parent: ownerWin && !ownerWin.isDestroyed() ? ownerWin : undefined, autoHideMenuBar: true, title: 'Share your screen - Peak', backgroundColor: '#0f172a', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
+          const html = '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;height:100vh}header{padding:12px 16px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}.grid{padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;overflow:auto}.card{border:1px solid #334155;border-radius:10px;background:#1e293b;padding:8px;cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:left;color:inherit}.card:hover{border-color:#38bdf8}.thumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:#020617}.name{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tag{font-size:10px;color:#94a3b8;text-transform:uppercase}button{background:#334155;color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}</style></head><body><header><strong>Choose a screen or window</strong><button id="c">Cancel</button></header><div class="grid" id="g"></div><script>const items=' + JSON.stringify(items).replace(/</g, '\u003c') + ';const g=document.getElementById("g");items.forEach(it=>{const b=document.createElement("button");b.className="card";b.innerHTML=(it.thumb?`<img class="thumb" src="${it.thumb}">`:`<div class="thumb"></div>`)+`<div class="tag">${it.isScreen?"Screen":"Window"}</div><div class="name">${it.name.replace(/</g,"&lt;")}</div>`;b.onclick=()=>{console.log("PEAK_PICK:"+it.idx);window.close()};g.appendChild(b)});document.getElementById("c").onclick=()=>{console.log("PEAK_PICK:-1");window.close()};</script></body></html>';
+          picker.webContents.on('console-message', (_e, _l, msg) => { if (typeof msg === 'string' && msg.startsWith('PEAK_PICK:')) { const parts = msg.slice(10).split(':'); const idx = Number(parts[0]); const audio = parts[1] === '1'; finish({ idx: Number.isFinite(idx) ? idx : -1, audio }); } });
+          picker.on('closed', () => finish({ idx: -1, audio: false }));
+          picker.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+        });
+        if (chosenIdx < 0 || chosenIdx >= sources.length) { callback({}); return; }
+        callback({ video: sources[chosenIdx], audio: request.audioRequested ? 'loopback' : undefined });
+      } catch { callback({}); }
+    });
+  }
+
   // Track real downloads so Peak can show a native Downloads bar in the owning window
   targetSession.on('will-download', (_event, item, webContents) => {
     const id = `dl-${Date.now()}-${++downloadSeq}`;
@@ -1825,6 +1853,36 @@ app.on('web-contents-created', (_event, contents) => {
   // Allow OAuth/login popups so window.opener works (e.g. Google Sign-In & AI Studio);
   // open normal target=_blank links as new tabs inside the SAME Peak window.
   contents.setWindowOpenHandler(({ url, disposition }) => {
+    const parentUrl = String(contents.getURL() || '');
+    const isWorkspaceContext = /https?:\/\/([a-z0-9-]+\.)?(mail\.google\.com|docs\.google\.com|sheets\.google\.com|drive\.google\.com|googleusercontent\.com)(\/|$)/i.test(parentUrl);
+    const targetIsWorkspace = (() => {
+      if (!url || url === 'about:blank') return true;
+      try {
+        const h = new URL(url).hostname.toLowerCase();
+        return (
+          h === 'docs.google.com' || h.endsWith('.docs.google.com') ||
+          h === 'sheets.google.com' || h.endsWith('.sheets.google.com') ||
+          h === 'drive.google.com' || h.endsWith('.drive.google.com') ||
+          h === 'mail.google.com' || h.endsWith('.mail.google.com')
+        );
+      } catch {
+        return false;
+      }
+    })();
+    if (isWorkspaceContext && targetIsWorkspace) {
+      const ownerWin = getOwnerWindow(contents);
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1220,
+          height: 840,
+          autoHideMenuBar: true,
+          parent: ownerWin && !ownerWin.isDestroyed() ? ownerWin : undefined,
+          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+        },
+      };
+    }
+
     if (isAuthPopupRequest(url, disposition)) {
       const ownerWin = getOwnerWindow(contents);
       return {
@@ -1852,7 +1910,26 @@ app.on('web-contents-created', (_event, contents) => {
         const noRecentGesture = st.tracking && now - st.lastGestureAt > 4000;
         const tooFast = now - st.lastOpenAt < 800;
         st.lastOpenAt = now;
-        if (isBlockedHost(host) || hostInSet(popupHostSet, host) || noRecentGesture || tooFast) {
+    const isGoogleWorkspaceHandoff = (() => {
+      try {
+        const current = String(contents.getURL() || '');
+        const onMailOrWorkspace = /https?:\/\/([a-z0-9-]+\.)?(mail\.google\.com|docs\.google\.com|sheets\.google\.com|drive\.google\.com)(\/|$)/i.test(current);
+        if (!onMailOrWorkspace) return false;
+        if (!url || url === 'about:blank') return true;
+        const host = new URL(url).hostname.toLowerCase();
+        return (
+          host === 'docs.google.com' ||
+          host.endsWith('.docs.google.com') ||
+          host === 'sheets.google.com' ||
+          host.endsWith('.sheets.google.com') ||
+          host === 'drive.google.com' ||
+          host.endsWith('.drive.google.com')
+        );
+      } catch {
+        return false;
+      }
+    })();
+        if (!isGoogleWorkspaceHandoff && (isBlockedHost(host) || hostInSet(popupHostSet, host) || noRecentGesture || tooFast)) {
           const part = 'persist:standard';
           blockedCounts.set(part, (blockedCounts.get(part) || 0) + 1);
           emitBlockedCount(part);
@@ -1861,7 +1938,9 @@ app.on('web-contents-created', (_event, contents) => {
       }
       const ownerWin = getOwnerWindow(contents);
       if (ownerWin && !ownerWin.isDestroyed()) {
-        ownerWin.webContents.send('peak:open-new-tab', url);
+        if (url && url !== 'about:blank') {
+          ownerWin.webContents.send('peak:open-new-tab', url);
+        }
       } else {
         shell.openExternal(url);
       }

@@ -1325,16 +1325,35 @@ export default function App() {
     [activeProfile.id, isPrivate]
   );
 
+  const tabFocusHistoryRef = useRef<Record<string, string[]>>({});
+  const focusKey = isPrivate ? 'private' : `profile:${activeProfile.id}`;
+  const currentFocusId = isPrivate ? activePrivateTabId : activeProfile.activeTabId;
+  useEffect(() => {
+    if (!currentFocusId) return;
+    const stack = tabFocusHistoryRef.current[focusKey] ?? [];
+    const filtered = stack.filter((tid) => tid !== currentFocusId);
+    tabFocusHistoryRef.current[focusKey] = [...filtered, currentFocusId].slice(-40);
+  }, [focusKey, currentFocusId]);
   const handleCloseTab = useCallback(
     (id: string) => {
+      const key = isPrivate ? 'private' : `profile:${activeProfile.id}`;
+      const pickPriorTab = (tabs: BrowserTab[], closingId: string, fallbackIdx: number) => {
+        const allowed = new Set(tabs.map((t) => t.id));
+        const stack = (tabFocusHistoryRef.current[key] ?? []).filter((tid) => tid !== closingId && allowed.has(tid));
+        tabFocusHistoryRef.current[key] = stack;
+        for (let i = stack.length - 1; i >= 0; i -= 1) {
+          if (allowed.has(stack[i])) return stack[i];
+        }
+        return tabs[Math.max(0, fallbackIdx)]?.id ?? tabs[0]?.id;
+      };
       if (isPrivate) {
         setPrivateTabs((prev) => {
           if (prev.length <= 1) return prev;
           const idx = prev.findIndex((t) => t.id === id);
           const next = prev.filter((t) => t.id !== id);
           if (id === activePrivateTabId) {
-            const target = next[Math.max(0, idx - 1)];
-            setActivePrivateTabId(target.id);
+            const targetId = pickPriorTab(next, id, idx - 1);
+            if (targetId) setActivePrivateTabId(targetId);
           }
           return next;
         });
@@ -1348,7 +1367,7 @@ export default function App() {
           const idx = p.tabs.findIndex((t) => t.id === id);
           const next = p.tabs.filter((t) => t.id !== id);
           const nextActive =
-            id === p.activeTabId ? next[Math.max(0, idx - 1)].id : p.activeTabId;
+            id === p.activeTabId ? pickPriorTab(next, id, idx - 1) : p.activeTabId;
           return {
             ...p,
             tabs: next.map((t) =>
@@ -1359,9 +1378,8 @@ export default function App() {
         });
       }
     },
-    [isPrivate, activePrivateTabId, activeProfile.tabs, updateCurrentProfile]
+    [isPrivate, activePrivateTabId, activeProfile.id, activeProfile.tabs, updateCurrentProfile]
   );
-
   const handleDuplicateTab = useCallback(
     (tabId: string) => {
       const insertCopy = (tabs: BrowserTab[]) => {

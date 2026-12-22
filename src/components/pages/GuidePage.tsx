@@ -89,7 +89,7 @@ const GUIDE_TOPICS: {
       'Choose a theme palette, Light/Dark/System mode, and wallpaper in Themes & Layout—all Peak internal pages keep crisp readable text even on Obsidian Night.',
       'Try the 4 Signature Full Themes in Themes & Layout (Cream & Olive, Honey/Cerulean/Mist, Cyberpunk, and Maroon & Beige) to transform the whole browser in one click.',
       'Import & Trim Bookmarks: open Bookmarks → Import to pull straight from Microsoft Edge, Google Chrome, or Brave (desktop) or upload bookmarks.html — filter by folder, skip duplicates, and uncheck anything you don\'t want before importing.',
-      'Use Auto-Sort Bookmarks to organize saved links and remove duplicates, and export/import full backups from Support & Legal.',
+      'Create custom folders, edit saved links or javascript: bookmarklets, right-click folders/rows for context menus, and use Auto-Sort Bookmarks to organize saved links and remove duplicates, and export/import full backups from Support & Legal.',
       'Set Peak as your default browser on Windows: open Support & Legal (peak://about) and click Open Default Apps to pick Peak Browser for web links and HTML files.',
     ],
     linkUrl: 'peak://themes',

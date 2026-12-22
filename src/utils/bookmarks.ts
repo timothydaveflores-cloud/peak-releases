@@ -208,7 +208,21 @@ const CATEGORY_RULES: { category: BookmarkCategory; keywords: string[] }[] = [
   },
 ];
 
+export function isBookmarkletUrl(rawUrl: string): boolean {
+  return /^\s*javascript:/i.test(rawUrl || '');
+}
+
+export function normalizeBookmarkUrl(rawUrl: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (isBookmarkletUrl(trimmed)) return trimmed;
+  if (/^(https?:\/\/|peak:\/\/|vesper:\/\/|file:\/\/|about:)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
 export function normalizeUrlKey(rawUrl: string): string {
+  if (isBookmarkletUrl(rawUrl)) return rawUrl.trim();
   try {
     const isInternal = rawUrl.startsWith('peak://') || rawUrl.startsWith('vesper://');
     const u = new URL(rawUrl.startsWith('http') || isInternal ? rawUrl : `https://${rawUrl}`);
@@ -221,6 +235,7 @@ export function normalizeUrlKey(rawUrl: string): string {
 }
 
 export function extractDomain(rawUrl: string): string {
+  if (isBookmarkletUrl(rawUrl)) return 'Bookmarklet';
   if (rawUrl.startsWith('peak://') || rawUrl.startsWith('vesper://')) {
     return 'peak://';
   }
@@ -356,7 +371,7 @@ export function parseBookmarksHtml(htmlText: string): ImportedBookmarkCandidate[
 
         if (link) {
           const href = (link.getAttribute('href') || '').trim();
-          if (/^https?:\/\//i.test(href)) {
+          if (/^(https?:\/\/|javascript:)/i.test(href)) {
             const key = normalizeUrlKey(href);
             if (!seen.has(key)) {
               seen.add(key);

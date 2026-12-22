@@ -26,15 +26,15 @@ interface SocialsDrawerProps {
   open: boolean;
   onClose: () => void;
   accounts: SocialAccount[];
-  notes: SocialStatusNote[];
+  notes?: SocialStatusNote[];
   profileId?: ProfileId;
   isPrivate: boolean;
   activeTabTitle?: string;
   activeTabUrl?: string;
   onRunBookmarklet?: (code: string) => boolean;
   onUpdateAccount: (id: SocialPlatformId, patch: Partial<SocialAccount>) => void;
-  onAddNote: (note: Omit<SocialStatusNote, 'id' | 'timestamp'>) => void;
-  onDeleteNote: (id: string) => void;
+  onAddNote?: (note: Omit<SocialStatusNote, 'id' | 'timestamp'>) => void;
+  onDeleteNote?: (id: string) => void;
   onOpenInTab: (url: string, title?: string) => void;
 }
 
@@ -68,6 +68,14 @@ function PlatformGlyph({ id }: { id: SocialPlatformId }) {
       return <span className="font-display font-bold text-[10px]">GH</span>;
     case 'discord':
       return <span className="font-display font-bold text-[10px]">DC</span>;
+    case 'slack':
+      return <span className="font-display font-bold text-[10px]">SL</span>;
+    case 'google-meet':
+      return <span className="font-display font-bold text-[10px]">GM</span>;
+    case 'zoom':
+      return <span className="font-display font-bold text-[10px]">ZM</span>;
+    case 'microsoft-teams':
+      return <span className="font-display font-bold text-[10px]">MT</span>;
   }
 }
 
@@ -85,8 +93,7 @@ export function SocialsDrawer({
   open,
   onClose,
   accounts,
-  notes,
-  profileId = 'standard',
+    profileId = 'standard',
   isPrivate,
   activeTabTitle = "",
   activeTabUrl = "",
@@ -190,11 +197,7 @@ export function SocialsDrawer({
     [accounts]
   );
 
-  const filteredNotes = useMemo(() => {
-    const sorted = [...notes].sort((a, b) => b.timestamp - a.timestamp);
-    if (selectedPlatform === 'all') return sorted;
-    return sorted.filter((n) => n.platformId === selectedPlatform);
-  }, [notes, selectedPlatform]);
+  const filteredNotes: SocialStatusNote[] = [];
 
   if (!open) return null;
 
@@ -206,7 +209,7 @@ export function SocialsDrawer({
   const saveConnection = (account: SocialAccount) => {
     const clean = handleDraft.trim().replace(/^@/, '');
     let profileUrl = account.baseUrl;
-    if (clean) {
+    if (clean && !['slack', 'google-meet', 'zoom', 'microsoft-teams'].includes(account.id)) {
       if (account.id === 'linkedin') {
         profileUrl = `https://www.linkedin.com/in/${encodeURIComponent(clean)}`;
       } else if (account.id === 'youtube') {
@@ -229,7 +232,7 @@ export function SocialsDrawer({
   const handleSubmitNote = (e: React.FormEvent) => {
     e.preventDefault();
     if (!noteContent.trim()) return;
-    onAddNote({
+    onAddNote?.({
       platformId: notePlatform,
       content: noteContent.trim(),
       kind: noteKind,
@@ -330,8 +333,8 @@ export function SocialsDrawer({
             </h2>
             <p className="text-[11px] text-[var(--vesper-text-muted)] mt-0.5 tabular-nums truncate">
               {liveAccount
-                ? 'Live site · sign in & post directly'
-                : `${connectedAccounts.length} of ${accounts.length} saved${isPrivate ? ' · Private' : ''}`}
+                ? 'Live site Â· sign in & post directly'
+                : `${connectedAccounts.length} of ${accounts.length} saved${isPrivate ? ' Â· Private' : ''}`}
             </p>
           </div>
         </div>
@@ -408,17 +411,7 @@ export function SocialsDrawer({
             >
               Platforms
             </button>
-            <button
-              type="button"
-              onClick={() => setDrawerTab('drafts')}
-              className={`py-1.5 text-[11px] font-medium rounded-[calc(var(--vesper-radius-sm)-2px)] cursor-pointer ${
-                drawerTab === 'drafts'
-                  ? 'bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-sm'
-                  : 'text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'
-              }`}
-            >
-              Local Drafts ({notes.length})
-            </button>
+            
           </div>
         </div>
       )}
@@ -449,7 +442,7 @@ export function SocialsDrawer({
             <div className="p-4 space-y-3">
               <p className="text-[11px] text-[var(--vesper-text-muted)] leading-relaxed">
                 {isElectron
-                  ? 'Click Mini view to sign in and post directly on Facebook, X, Instagram, or YouTube without leaving your current tab—or Open tab to launch full size.'
+                  ? 'Click Mini view to sign in and post directly on Facebook, X, Instagram, or YouTube without leaving your current tabâ€”or Open tab to launch full size.'
                   : 'Peak never asks for your social passwords. Open any platform in a new tab to sign in and post directly.'}
               </p>
 
@@ -480,7 +473,7 @@ export function SocialsDrawer({
                             </p>
                             <p className="text-[11px] text-[var(--vesper-text-subtle)] mt-0.5 tabular-nums truncate">
                               {acc.connected
-                                ? `Saved · ${formatRelativeTime(acc.lastCheckedAt)}`
+                                ? `Saved Â· ${formatRelativeTime(acc.lastCheckedAt)}`
                                 : 'Quick launcher'}
                             </p>
                           </div>
@@ -641,7 +634,7 @@ export function SocialsDrawer({
                       <button
                         type="button"
                         onClick={() => {
-                          const line = `${activeTabTitle || "Page"} — ${activeTabUrl}`;
+                          const line = `${activeTabTitle || "Page"} â€” ${activeTabUrl}`;
                           void navigator.clipboard?.writeText?.(line);
                           setScriptStatus("Copied active tab link to clipboard.");
                         }}
@@ -681,7 +674,7 @@ export function SocialsDrawer({
                           onClick={() => persistPresets(scriptPresets.filter((x) => x.id !== pr.id))}
                           className="px-1.5 py-0.5 text-[9px] text-[var(--vesper-text-muted)] hover:text-red-400 border-l border-[var(--vesper-border)] cursor-pointer"
                         >
-                          ×
+                          Ã—
                         </button>
                       </div>
                     ))}
@@ -955,52 +948,7 @@ export function SocialsDrawer({
                 )}
               </form>
 
-              {/* Notes list */}
-              {filteredNotes.length === 0 ? (
-                <p className="text-xs text-[var(--vesper-text-subtle)] text-center py-6">
-                  No local drafts yet.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {filteredNotes.map((note) => {
-                    const acc = accounts.find((a) => a.id === note.platformId);
-                    return (
-                      <div
-                        key={note.id}
-                        className="py-2.5 border-b border-[var(--vesper-border)] last:border-b-0"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--vesper-text-muted)]">
-                          <span>
-                            {acc?.name ?? note.platformId}
-                            <span aria-hidden="true"> · </span>
-                            {note.kind === 'status'
-                              ? 'Draft'
-                              : note.kind === 'reminder'
-                              ? 'Check-in'
-                              : 'Saved'}
-                            <span aria-hidden="true"> · </span>
-                            <span className="tabular-nums">
-                              {formatRelativeTime(note.timestamp)}
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteNote(note.id)}
-                            aria-label="Delete note"
-                            className="text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-danger)] cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                        <p className="text-xs text-[var(--vesper-text)] leading-relaxed mt-1">
-                          {note.content}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+                          </div>
           )}
         </div>
       )}

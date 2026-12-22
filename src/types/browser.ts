@@ -32,7 +32,11 @@ export type SocialPlatformId =
   | 'linkedin'
   | 'youtube'
   | 'github'
-  | 'discord';
+  | 'discord'
+  | 'slack'
+  | 'google-meet'
+  | 'zoom'
+  | 'microsoft-teams';
 
 export type TabGroupId = 'work' | 'media' | 'shopping' | 'social';
 
@@ -83,7 +87,7 @@ export interface BookmarkItem {
   category: BookmarkCategory;
   pinnedToBar: boolean;
   favicon?: string;
-  addedAt: number;
+  addedAt: number;  folder?: string;
   note?: string;
 }
 

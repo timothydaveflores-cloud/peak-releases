@@ -512,10 +512,10 @@ export function BrowserChrome({
     const hoverTip = [
       tab.title,
       groupMeta ? `[${groupMeta.label}]` : '',
-      !isInternalUrl(tab.url) ? `· ${getTabDomainLabel(tab.url)}` : '',
-      isKeptAwake ? '(Never sleep — live in background)' : '',
-      isSleeping ? '(Sleeping — click to wake)' : '',
-      onCycleTabGroup ? '· Right-click for options' : '',
+      !isInternalUrl(tab.url) ? `Â· ${getTabDomainLabel(tab.url)}` : '',
+      isKeptAwake ? '(Never sleep â€” live in background)' : '',
+      isSleeping ? '(Sleeping â€” click to wake)' : '',
+      onCycleTabGroup ? 'Â· Right-click for options' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -528,6 +528,12 @@ export function BrowserChrome({
           if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
           setHoverCard(null);
           onSelectTab(tab.id);
+        }}
+        onAuxClick={(e) => {
+          if (e.button !== 1 || tabs.length <= 1) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onCloseTab(tab.id);
         }}
         onMouseEnter={(e) => {
           if (dragTabId || tabMenu) return;
@@ -832,7 +838,7 @@ export function BrowserChrome({
               <button
                 type="button"
                 onClick={() => onOpenSitePassport?.()}
-                title="Site Passport — Permissions, Vault Autofill & Forget This Site"
+                title="Site Passport â€” Permissions, Vault Autofill & Forget This Site"
                 aria-label="Open Site Passport"
                 className="absolute left-2 p-1 rounded hover:bg-[var(--vesper-surface-hover)] flex items-center cursor-pointer"
               >
@@ -966,7 +972,7 @@ export function BrowserChrome({
                     onClick={onOpenSitePassport}
                     title={
                       vaultUnlocked && vaultMatchCount > 0
-                        ? `${vaultMatchCount} saved Vault login${vaultMatchCount === 1 ? '' : 's'} — click to autofill`
+                        ? `${vaultMatchCount} saved Vault login${vaultMatchCount === 1 ? '' : 's'} â€” click to autofill`
                         : vaultUnlocked
                           ? 'Vault Autofill & Site Passport'
                           : 'Unlock Vault / Site Passport'
@@ -1018,7 +1024,7 @@ export function BrowserChrome({
               <div className="px-3 py-2 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-xs font-medium">
                   <Mic className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
-                  Speak now — Google voice search
+                  Speak now â€” Google voice search
                 </span>
                 <button
                   type="button"
@@ -1482,7 +1488,7 @@ export function BrowserChrome({
                         className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
                       >
                         <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                        Save screenshot (PNG)…
+                        Save screenshot (PNG)â€¦
                       </button>
                     </>
                   )}
@@ -1832,7 +1838,7 @@ export function BrowserChrome({
             <div className="flex-1 overflow-y-auto vesper-scroll p-2 space-y-1">
               <div className="flex items-center justify-between px-1.5 pb-1">
                 <span className="text-[11px] font-medium text-[var(--vesper-text-subtle)] tabular-nums">
-                  Tabs · {tabs.length}
+                  Tabs Â· {tabs.length}
                   {sleepingTabCount > 0 ? ` (${sleepingTabCount} asleep)` : ''}
                 </span>
                 <div className="flex items-center gap-0.5">
@@ -2088,7 +2094,7 @@ export function BrowserChrome({
             </p>
             {statuses.length > 0 && (
               <p className="text-[11px] text-[var(--vesper-accent)] font-medium">
-                {statuses.join(' · ')}
+                {statuses.join(' Â· ')}
               </p>
             )}
           </div>
@@ -2144,10 +2150,10 @@ export function BrowserChrome({
                 >
                   <span className="flex items-center gap-2">
                     <Columns2 className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                    Split view with…
+                    Split view withâ€¦
                   </span>
                   <span className="text-[10px] text-[var(--vesper-text-subtle)]">
-                    {splitPickerOpen ? '▾' : '▸'}
+                    {splitPickerOpen ? 'â–¾' : 'â–¸'}
                   </span>
                 </button>
                 {splitPickerOpen && otherTabs.length > 0 && (
@@ -2292,7 +2298,7 @@ export function BrowserChrome({
                         : 'border-[var(--vesper-border-strong)] text-[var(--vesper-text-subtle)]'
                     }`}
                   >
-                    ×
+                    Ã—
                   </button>
                   {(['work', 'media', 'shopping', 'social'] as TabGroupId[]).map((gid) => (
                     <button

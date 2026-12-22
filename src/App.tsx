@@ -408,7 +408,7 @@ export default function App() {
   const [splitUrl, setSplitUrl] = useState('peak://bookmarks');
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
-  const [reloadKey, setReloadKey] = useState(0);
+  const [tabReloadKeys, setTabReloadKeys] = useState<Record<string, number>>({});
   const [addressFocusSignal, setAddressFocusSignal] = useState(0);
   const [desktopBlockedCounts, setDesktopBlockedCounts] = useState<Record<string, number>>({});
   const [permissionQueue, setPermissionQueue] = useState<PendingPermissionRequest[]>([]);
@@ -1800,7 +1800,7 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F5') {
         e.preventDefault();
-        setReloadKey((k) => k + 1);
+        setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }));
         return;
       }
       if (e.altKey && e.key === 'ArrowLeft') {
@@ -1830,7 +1830,7 @@ export default function App() {
         setAddressFocusSignal((n) => n + 1);
       } else if (key === 'r' && !e.shiftKey) {
         e.preventDefault();
-        setReloadKey((k) => k + 1);
+        setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }));
       } else if (key === 'h' && !e.shiftKey) {
         e.preventDefault();
         handleOpenInternalPage('peak://history');
@@ -2503,7 +2503,7 @@ export default function App() {
               key={tab.id}
               tabId={tab.id}
               url={tab.url}
-              reloadKey={isTabActive ? reloadKey : 0}
+              reloadKey={tabReloadKeys[tab.id] ?? 0}
               profileId={profileId}
               isPrivate={isPrivate}
               shield={activeProfile.shield}
@@ -2584,7 +2584,7 @@ export default function App() {
       onNavigate={(u) => handleNavigate(u)}
       onBack={handleBack}
       onForward={handleForward}
-      onReload={() => setReloadKey((k) => k + 1)}
+      onReload={() => setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }))}
       onSwitchProfile={handleSwitchProfile}
       onTogglePrivate={handleTogglePrivate}
       onToggleBookmarkCurrent={handleToggleBookmarkCurrent}
@@ -2729,7 +2729,7 @@ export default function App() {
         onClose={() => setPageContextMenu(null)}
         onBack={handleBack}
         onForward={handleForward}
-        onReload={() => setReloadKey((k) => k + 1)}
+        onReload={() => setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }))}
         onToggleBookmarkCurrent={handleToggleBookmarkCurrent}
         onOpenInNewTab={(u) => handleNewTab(u)}
         onOpenInNewWindow={(u) => window.peakDesktop?.openNewWindow ? void window.peakDesktop.openNewWindow({ profile: profileId, isPrivate, initialUrl: u, detached: true }) : handleNewTab(u)}
@@ -2789,7 +2789,7 @@ export default function App() {
         onAutofillLogin={handleTriggerVaultAutofill}
         onOpenVault={() => handleOpenInternalPage('peak://vault')}
         onForgetSite={handleForgetCurrentSite}
-        onReloadSite={() => setReloadKey((k) => k + 1)}
+        onReloadSite={() => setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }))}
         onClose={() => setSitePassportOpen(false)}
       />
       <SettingsModal

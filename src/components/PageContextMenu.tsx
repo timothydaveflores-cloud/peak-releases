@@ -122,9 +122,26 @@ export function PageContextMenu({
   };
 
   return (
-    <div
-      ref={ref}
-      role="menu"
+    <>
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 z-40"
+        onMouseDown={(e) => {
+          if (e.button === 0) {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }}
+      />
+      <div
+        ref={ref}
+        role="menu"
       style={{ left, top }}
       className="fixed z-50 w-[268px] max-h-[calc(100dvh-16px)] overflow-y-auto vesper-scroll rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl py-1.5 text-xs"
     >
@@ -571,6 +588,7 @@ export function PageContextMenu({
           Inspect
         </button>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

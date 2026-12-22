@@ -629,6 +629,9 @@ function getOrigin(rawUrl) {
 }
 
 function resolveRequestPermissionType(permission, details) {
+  if (permission === 'speechRecognition' || permission === 'audioCapture') {
+    return 'microphone';
+  }
   if (permission === 'media') {
     const types = Array.isArray(details && details.mediaTypes) ? details.mediaTypes : [];
     const hasVideo = types.includes('video');
@@ -649,6 +652,9 @@ function resolveRequestPermissionType(permission, details) {
 }
 
 function resolveCheckPermissionKeys(permission, details) {
+  if (permission === 'speechRecognition' || permission === 'audioCapture') {
+    return ['microphone'];
+  }
   if (permission === 'media') {
     const mediaType = details && details.mediaType;
     if (mediaType === 'video') return ['camera'];
@@ -890,7 +896,9 @@ function installShieldOnSession(targetSession, partitionName) {
       const keys = resolveCheckPermissionKeys(permission, details);
       if (!keys) return false;
       const origin = getOrigin(requestingOrigin || webContents.getURL());
-      return evaluatePermissionRules(partitionName, origin, keys) === 'allow';
+      const rule = evaluatePermissionRules(partitionName, origin, keys);
+      // IMPORTANT: return true for 'ask' so Chromium calls setPermissionRequestHandler and Peak can show the prompt.
+      return rule !== 'block';
     }
   );
 

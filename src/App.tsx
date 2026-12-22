@@ -28,6 +28,7 @@ import {
   createDefaultEco,
   createDefaultProfile,
   createDefaultShield,
+  createDefaultSocials,
   createNewTab,
   isInternalUrl,
   normalizeInternalUrl,
@@ -143,7 +144,13 @@ function mergeSharedProfilePrefs(target: ProfileState, incoming: ProfileState): 
     ...target,
     bookmarks: incoming.bookmarks,
     pinnedFolders: incoming.pinnedFolders,
-    socials: incoming.socials,
+    socials: (() => {
+      const existing = Array.isArray(incoming.socials) ? incoming.socials : [];
+      const seen = new Set(existing.map((a) => a.id));
+      const defaults = createDefaultSocials(incoming.id);
+      const missing = defaults.filter((d) => !seen.has(d.id));
+      return [...existing, ...missing];
+    })(),
     socialNotes: incoming.socialNotes,
     shield: incoming.shield,
     sitePermissions: incoming.sitePermissions,
@@ -174,6 +181,13 @@ function hydrateProfile(raw: ProfileState | undefined, id: ProfileId): ProfileSt
     ...raw,
     tabs: cleanTabs,
     pinnedFolders: Array.isArray(raw.pinnedFolders) ? raw.pinnedFolders : [],
+    socials: (() => {
+      const existing = Array.isArray(raw.socials) ? raw.socials : [];
+      const seen = new Set(existing.map((a) => a.id));
+      const defaults = createDefaultSocials(id);
+      const missing = defaults.filter((d) => !seen.has(d.id));
+      return [...existing, ...missing];
+    })(),
     shield: {
       enabled: typeof rawShield.enabled === 'boolean' ? rawShield.enabled : defaults.enabled,
       youtubeSkipEnabled:

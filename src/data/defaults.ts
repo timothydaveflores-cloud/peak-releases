@@ -98,6 +98,20 @@ export const SIGNATURE_THEMES: {
     defaultMode: 'light',
     swatches: ['#efe6d8', '#7a1f31', '#cbbba3'],
   },
+  {
+    id: 'peach-sage',
+    label: 'Peach & Sage',
+    description: 'Soft apricot surfaces with calm sage green accents',
+    defaultMode: 'light',
+    swatches: ['#f9ece3', '#5c7a67', '#d8c5b6'],
+  },
+  {
+    id: 'lavender-mist',
+    label: 'Lavender Mist',
+    description: 'Airy lilac-gray surfaces with muted plum-indigo accents',
+    defaultMode: 'light',
+    swatches: ['#f2effa', '#6b5ca5', '#cfc8e6'],
+  },
 ];
 
 export const INTERNAL_PAGES: { url: string; title: string; subtitle: string }[] = [
@@ -234,6 +248,29 @@ export function createDefaultSocials(profile: ProfileId): SocialAccount[] {
       accentColor: '#DC2626',
       lastCheckedAt: !isWork ? Date.now() - 1000 * 60 * 65 : null,
     },
+  {
+    id: 'github',
+    name: 'GitHub',
+    handle: '',
+    profileUrl: 'https://github.com',
+    baseUrl: 'https://github.com',
+    connected: isWork,
+    muteNotifications: false,
+    accentColor: '#24292F',
+    lastCheckedAt: null,
+  },
+  {
+    id: 'discord',
+    name: 'Discord',
+    handle: '',
+    profileUrl: 'https://discord.com/app',
+    baseUrl: 'https://discord.com/app',
+    connected: false,
+    muteNotifications: false,
+    accentColor: '#5865F2',
+    lastCheckedAt: null,
+  },
+
   ];
 }
 

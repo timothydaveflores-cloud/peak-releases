@@ -12,7 +12,9 @@ export type ThemePalette =
   | 'cream-olive'
   | 'honey-cerulean-mist'
   | 'cyberpunk'
-  | 'maroon-beige';
+  | 'maroon-beige'
+  | 'peach-sage'
+  | 'lavender-mist';
 
 export type TabLayout = 'horizontal' | 'vertical';
 
@@ -28,7 +30,9 @@ export type SocialPlatformId =
   | 'x'
   | 'threads'
   | 'linkedin'
-  | 'youtube';
+  | 'youtube'
+  | 'github'
+  | 'discord';
 
 export type TabGroupId = 'work' | 'media' | 'shopping' | 'social';
 

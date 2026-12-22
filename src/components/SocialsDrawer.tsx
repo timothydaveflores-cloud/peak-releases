@@ -64,6 +64,10 @@ function PlatformGlyph({ id }: { id: SocialPlatformId }) {
       return <span className="font-display font-bold text-[10px]">in</span>;
     case 'youtube':
       return <span className="font-display font-bold text-[10px]">YT</span>;
+    case 'github':
+      return <span className="font-display font-bold text-[10px]">GH</span>;
+    case 'discord':
+      return <span className="font-display font-bold text-[10px]">DC</span>;
   }
 }
 

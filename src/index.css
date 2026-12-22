@@ -286,6 +286,70 @@
   --vesper-accent-fg: #241115;
 }
 
+/* Signature Full Theme 5: Peach & Sage */
+[data-theme="peach-sage"]:not([data-private="true"]) {
+  --vesper-canvas: #f9ece3;
+  --vesper-chrome: #f0dfd3;
+  --vesper-surface: #fffaf6;
+  --vesper-surface-hover: #f3e4d8;
+  --vesper-border: #e1cfc0;
+  --vesper-border-strong: #c8b09c;
+  --vesper-text: #2c2623;
+  --vesper-text-muted: #5a504b;
+  --vesper-text-subtle: #786c66;
+  --vesper-accent: #5c7a67;
+  --vesper-accent-hover: #496353;
+  --vesper-accent-soft: #e6efe9;
+  --vesper-accent-fg: #fffaf6;
+}
+.dark[data-theme="peach-sage"]:not([data-private="true"]) {
+  --vesper-canvas: #1a1e1b;
+  --vesper-chrome: #222824;
+  --vesper-surface: #28302b;
+  --vesper-surface-hover: #323c36;
+  --vesper-border: #3d4841;
+  --vesper-border-strong: #536158;
+  --vesper-text: #f3ebe5;
+  --vesper-text-muted: #c8bdb4;
+  --vesper-text-subtle: #9c9188;
+  --vesper-accent: #8fb39c;
+  --vesper-accent-hover: #a7c7b2;
+  --vesper-accent-soft: rgba(143, 179, 156, 0.18);
+  --vesper-accent-fg: #141a16;
+}
+
+/* Signature Full Theme 6: Lavender Mist */
+[data-theme="lavender-mist"]:not([data-private="true"]) {
+  --vesper-canvas: #f2effa;
+  --vesper-chrome: #e6e1f4;
+  --vesper-surface: #fbfaff;
+  --vesper-surface-hover: #ece7f8;
+  --vesper-border: #d5cee9;
+  --vesper-border-strong: #b8add9;
+  --vesper-text: #231e36;
+  --vesper-text-muted: #514a6d;
+  --vesper-text-subtle: #6e668c;
+  --vesper-accent: #6b5ca5;
+  --vesper-accent-hover: #57498c;
+  --vesper-accent-soft: #ece8fa;
+  --vesper-accent-fg: #fbfaff;
+}
+.dark[data-theme="lavender-mist"]:not([data-private="true"]) {
+  --vesper-canvas: #151221;
+  --vesper-chrome: #1d192e;
+  --vesper-surface: #241f38;
+  --vesper-surface-hover: #2f2848;
+  --vesper-border: #3f3661;
+  --vesper-border-strong: #574b85;
+  --vesper-text: #efecf8;
+  --vesper-text-muted: #c3bce0;
+  --vesper-text-subtle: #988fc0;
+  --vesper-accent: #a698e0;
+  --vesper-accent-hover: #beb2ed;
+  --vesper-accent-soft: rgba(166, 152, 224, 0.18);
+  --vesper-accent-fg: #151221;
+}
+
 /* Radius preference */
 [data-corners="sharp"] {
   --vesper-radius: 3px;

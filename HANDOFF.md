@@ -1,4 +1,4 @@
-# HANDOFF: Peak Browser (FloresOps) - v3.6.0 (committed), next target v4.0.0
+# HANDOFF: Peak Browser (FloresOps) - v4.0.0 (committed in main; installer/release pending)
 (Merged: Claude's architecture/design notes + Gemini's latest status. Where they disagree, Gemini's status wins, but inspect real files before editing.)
 
 ## Rules for the next LLM (read first)
@@ -36,6 +36,14 @@
 - Quiet auto-update (3.5.1+): electron-updater downloads in background, never popups/restarts (installs on quit); `peak://updates` page + "Update ready" toolbar pill; status via IPC `peak:update-status`. (Verify Gemini did not change this.)
 - v3.5.9: SocialsDrawer local script library (HTML import, presets, Base64 loader, active-webview targeting in App.tsx, `javascript:` interception, per-platform mute).
 
+## Done in 4.0.0 (committed)
+- Fixed Gmail white-page / URL hijack: WebViewport.tsx ignores did-navigate-in-page from subframes (isMainFrame === false) and blocks contacts.google.com/widget/hovercard; loadURL guard too. Commit ca80bf9.
+- Startup speed: internal pages lazy-loaded with React.lazy + React.Suspense in App.tsx (6b6c081).
+- Tabs squeeze to fit instead of sliding off: BrowserChrome.tsx tab class now flex-1 basis-0 min-w-[44px] overflow-hidden; keeps icon + close readable (6b6c081).
+- Shield audit: fixed mojibake pill text (Peak Shield · Skipping ad…), MutationObserver re-attaches if YouTube replaces #movie_player, embedded YouTube iframes on other sites get skipper/CSS, wider ad/skip selectors, docs now say 8s fallback (1868e02, 780ecbb).
+- Release prep: package.json 4.0.0, fallback versions 4.0.0, PWA manifest description removed stale VPN claim (c8c2096).
+- Verified already present: tab sound icon + mute, never sleep audible tabs, optional pause hidden videos, GPU switch behind Eco setting, fuller right-click (Save page as, Print, View source, Bookmark this page, private-window link, Copy image, Search image, PiP/Loop, spelling).
+
 ## Bugs fixed earlier (do not reintroduce)
 - Ad skipper must only click skip buttons INSIDE the player while an ad shows (broad "Skip" selector hit "Skip navigation" and stole focus from YouTube search).
 - Address-bar focus effect must depend only on `addressFocusSignal`, not `activeTab.url`.
@@ -45,22 +53,28 @@
 - Removed the stale "Copy screenshot" item from the `...` menu (BrowserChrome.tsx); Guide and Tour text now say "Save screenshot (PNG)" only. `onTakeScreenshot('copy')` support still exists in App.tsx (unused in UI; can be cleaned up in the 4.0 audit).
 - Old handoff files HANDOFF-3.3.0/3.4.1/3.5.0.md deleted from the repo.
 
-## Goal v4.0.0 (stability, speed, polish)
-- Careful code audit and safe cleanup (do not break tabs, vault, bookmarks, webview flows).
-- Speed: startup, tab switching, `<webview>` lifecycle/targeting, UI transitions.
-- Shield audit: newer YouTube ad formats and dynamic embeds.
-- Verify before building (some may already exist): fuller right-click (Save page as, Print, View source, Bookmark this page, private-window link, Copy image, Search image, PiP/Loop/Save video, spelling), tab sound icon + mute, never sleep tabs playing media, optional pause video in hidden tabs, laptop GPU switch (`force_high_performance_gpu` behind a setting).
+## Remaining for 4.0.0 release
+- Build installer: npm run desktop:build (confirm peak-browser@4.0.0 line).
+- Create GitHub release in timothydaveflores-cloud/peak-releases (tag v4.0.0, not draft, upload PeakBrowserSetup.exe, .exe.blockmap, latest.yml).
+- Update website floresops.com Peak card text/download link (link URL unchanged).
+- Verify About page Support/Donate/Legal links and copy; Guide/Tour already updated.
+- Final HANDOFF.md commit before shipping.
 
-## Release checklist (do before shipping 4.0.0; keep all of these in sync)
-1. `package.json` version bumped (`npm version X.Y.Z --no-git-tag-version`).
-2. About page (Support, Donate & Legal): version text, links, support/legal copy.
-3. User Guide (`GuidePage.tsx`) and Quick Tour (`TourOverlay.tsx`): add/remove features to match the release; no mention of removed features.
-4. GitHub release (peak-releases): tag = version, release notes, 3 assets (`PeakBrowserSetup.exe`, `.blockmap`, `latest.yml`), not draft.
-5. Website floresops.com Peak card text/download link; PWA manifest text in `vite.config.ts`.
-6. `HANDOFF.md` updated and committed.
+## Verified/cleanup notes
+- All v4.0.0 feature-list items checked and exist; full dead-code cleanup not done yet.
+- onTakeScreenshot(copy) support remains unused in UI (safe to remove later).
+- isBlockedGoogleHovercardUrl helper exists in both electron/main.cjs and WebViewport.tsx; main.cjs helper is still unused.
+
+## Release checklist for 4.0.0 (status)
+1. package.json version bumped to 4.0.0 (done, c8c2096).
+2. About page version auto-reads bridge; verify Support/Donate/Legal links/copy (pending check).
+3. Guide and Tour updated for 4.0.0 and 8s wording (done, 780ecbb).
+4. GitHub release (pending): tag v4.0.0, notes, 3 assets (PeakBrowserSetup.exe, .blockmap, latest.yml), not draft.
+5. Website floresops.com Peak card text/download link (pending); PWA manifest text done (c8c2096).
+6. HANDOFF.md updated and committed (pending).
 
 ## Later ideas
-Default download folder / ask where to save, tab search + hover previews, reader mode, import history/passwords from Chrome/Edge.
+Default download folder / ask where to save, import history/passwords from Chrome/Edge.
 
 ## Out of scope
 Windows code signing (SmartScreen warns on the unsigned installer: More info -> Run anyway), MV3 extensions, Android .apk, switching page-injection language, raw `javascript:` bookmark parity.

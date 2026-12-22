@@ -1834,7 +1834,32 @@ export default function App() {
           id: `s-restore-${snap.id}`,
           group: 'Actions',
           label: `Restore snapshot: ${snap.name}`,
-          hint: `${snap.tabs.length} tabs · ${created}`,
+          hint: `${snap.tabs.length} tabs ï¿½ ${created}`,
+          run: () => handleRestoreSessionSnapshot(snap.id),
+        });
+        items.push({
+          id: `s-delete-${snap.id}`,
+          group: 'Actions',
+          label: `Delete snapshot: ${snap.name}`,
+          hint: 'Remove saved snapshot',
+          run: () => handleDeleteSessionSnapshot(snap.id),
+        });
+      }
+      items.push({
+        id: 'a-snap-save',
+        group: 'Actions',
+        label: 'Save session snapshot',
+        hint: `${currentTabs.length} tabs`,
+        run: () => handleSaveSessionSnapshot(),
+      });
+      const savedSnapshots = sessionSnapshots[profileId] ?? [];
+      for (const snap of savedSnapshots) {
+        const created = new Date(snap.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        items.push({
+          id: `s-restore-${snap.id}`,
+          group: 'Actions',
+          label: `Restore snapshot: ${snap.name}`,
+          hint: `${snap.tabs.length} tabs ? ${created}`,
           run: () => handleRestoreSessionSnapshot(snap.id),
         });
         items.push({

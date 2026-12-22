@@ -122,6 +122,17 @@ function isKnownFrameBlocked(domain: string): boolean {
   );
 }
 
+// Gmail injects a hidden contacts hovercard iframe that navigates in-page to this URL.
+// Electron fires did-navigate-in-page for subframes too, so ignore it before it hijacks the tab URL.
+function isBlockedGoogleHovercardUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.hostname === 'contacts.google.com' && parsed.pathname.includes('/widget/hovercard');
+  } catch {
+    return false;
+  }
+}
+
 export function WebViewport({
   tabId,
   url,
@@ -186,6 +197,7 @@ export function WebViewport({
     if (!isElectron || !webviewRef.current) return;
     if (url !== lastReportedUrlRef.current && typeof webviewRef.current.loadURL === 'function') {
       lastReportedUrlRef.current = url;
+      if (isBlockedGoogleHovercardUrl(url)) return;
       try {
         void webviewRef.current.loadURL(url);
       } catch {
@@ -200,8 +212,12 @@ export function WebViewport({
     if (!isElectron || !el || !onWebviewUpdate) return;
 
     const handleNav = (event: Event) => {
-      const nextUrl = (event as Event & { url?: string }).url;
+      const navEvent = event as Event & { url?: string; isMainFrame?: boolean };
+      // Ignore in-page navigations from subframes (e.g. Gmail contacts hovercard iframe).
+      if (navEvent.isMainFrame === false) return;
+      const nextUrl = navEvent.url;
       if (nextUrl && /^https?:\/\//i.test(nextUrl)) {
+        if (isBlockedGoogleHovercardUrl(nextUrl)) return;
         lastReportedUrlRef.current = nextUrl;
         onWebviewUpdate(tabId, { url: nextUrl });
       }

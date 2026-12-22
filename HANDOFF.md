@@ -1,4 +1,4 @@
-# HANDOFF: Peak Browser (FloresOps) — v4.0.0 (committed; installer/release pending)
+# HANDOFF: Peak Browser (FloresOps) — v4.0.0 (shipped)
 (Merged: Claude's architecture/design notes + Gemini's latest status + current assistant's 4.0.0 audit/release notes. Inspect real files before editing.)
 
 ## Rules for the next LLM (read first)
@@ -26,19 +26,18 @@
 - Internal pages are lazy-loaded via `React.lazy` + `<React.Suspense>` in `App.tsx` (faster startup).
 
 ## Current status: v4.0.0 (committed in `main`)
-- Version 4.0.0 committed; installer/release steps pending.
+- Version 4.0.0 shipped: installer built, GitHub release `4.0.0` published (Latest), floresops.com updated and deployed.
 - **Gmail hovercard fix:** `WebViewport.tsx` ignores `did-navigate-in-page` when `isMainFrame === false` and blocks `contacts.google.com/widget/hovercard`; `loadURL` guard too. Commit `ca80bf9`.
 - **Startup speed:** internal pages lazy-loaded with `React.lazy` + `React.Suspense` (`src/App.tsx`). Commit `6b6c081`.
 - **Tabs squeeze to fit:** `BrowserChrome.tsx` tab class uses `flex-1 basis-0 min-w-[44px] overflow-hidden` so all tabs fit instead of sliding off. Commit `6b6c081`.
 - **Shield audit:** fixed mojibake pill text (`Peak Shield · Skipping ad…`), MutationObserver re-attaches if YouTube replaces `#movie_player`, embedded YouTube iframes on other sites get skipper/CSS, wider ad/skip selectors, docs now say 8s safety fallback. Commits `1868e02`, `780ecbb`.
 - **Release prep:** `package.json` 4.0.0, fallback versions 4.0.0 in About/Guide, PWA manifest description removed stale VPN claim. Commit `c8c2096`.
 - **Verified already present (do not rebuild):** tab sound icon + mute, audible tabs never sleep, optional pause hidden videos, GPU switch behind Eco setting (`peak-gpu-settings.json`, off by default, restart required), full right-click menu (Save page as, Print, View source, Bookmark this page, private-window link, Copy image, Search image, PiP/Loop, spelling), command palette, address-bar history suggestions, shortcut forwarding, quiet auto-update.
-- **Remaining for release:**
-  1. Build installer: `npm run desktop:build` (confirm `peak-browser@4.0.0` line).
-  2. Create GitHub release in `timothydaveflores-cloud/peak-releases` (tag `v4.0.0`, not draft, upload `PeakBrowserSetup.exe`, `.exe.blockmap`, `latest.yml`).
-  3. Update website `floresops.com` Peak card text/download link (download URL unchanged).
-  4. Verify About page Support/Donate/Legal links and copy.
-  5. Final `HANDOFF.md` commit before shipping.
+- **Shipped release artifacts:**
+  - Installer: `release\PeakBrowserSetup.exe`, `PeakBrowserSetup.exe.blockmap`, `latest.yml` (built from `peak-browser@4.0.0`).
+  - GitHub release: `timothydaveflores-cloud/peak-releases` tag `4.0.0` (not `v4.0.0`), marked Latest, 3 assets uploaded.
+  - Website `floresops.com` (`C:\projects\floresops-main\index.html`): Peak card updated to v4.0.0 + permanent latest download URL; deployed to Cloudflare.
+  - About page verified; Guide/Tour updated; PWA manifest fixed.
 
 ## Shipped earlier (reference only)
 - **v3.6.0:** version display fixed; About shows real version + Check for updates works; removed stale "Copy screenshot" menu item; old handoff files deleted.

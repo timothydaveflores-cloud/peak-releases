@@ -331,6 +331,7 @@ export interface PeakDesktopBridge {
   contextAddToDictionary?: (webContentsId: number, word: string) => void;
   contextMediaAction?: (webContentsId: number, action: 'pip' | 'loop', x: number, y: number) => void;
   getGpuSettings?: () => Promise<GpuSettingsState>;
+  clickGoogleVoiceMic?: (webContentsId: number) => Promise<boolean>;
   setGpuSettings?: (highPerformanceGpu: boolean) => Promise<GpuSettingsState>;
   getDownloadSettings?: () => Promise<DownloadSettingsState>;
   setDownloadSettings?: (patch: { defaultDir?: string; askEveryTime?: boolean }) => Promise<DownloadSettingsState>;

@@ -7,10 +7,11 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme} = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, session, shell, net, nativeTheme, webContents} = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 
 // Performance: GPU raster + zero-copy make scrolling/animation smoother
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -2143,6 +2144,34 @@ ipcMain.handle('peak:install-update', () => {
         .clearStorageData({ storages: ['serviceworkers', 'cachestorage'] })
         .then(() => session.defaultSession.clearCache())
         .catch(() => {});
+
+      // Allow Peak's own UI (defaultSession) to use voice search microphone without site prompts
+      try {
+        const ownUiPermissions = new Set([
+          'clipboard-sanitized-write',
+          'fullscreen',
+          'speechRecognition',
+          'audioCapture',
+          'media',
+        ]);
+        session.defaultSession.setPermissionCheckHandler((_wc, permission, _origin, details) => {
+          if (permission === 'media') {
+            const mediaType = details && details.mediaType;
+            return !mediaType || mediaType === 'audio';
+          }
+          return ownUiPermissions.has(permission);
+        });
+        session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+          if (permission === 'media') {
+            const types = Array.isArray(details && details.mediaTypes) ? details.mediaTypes : [];
+            callback(types.length === 0 || types.every((t) => t === 'audio'));
+            return;
+          }
+          callback(ownUiPermissions.has(permission));
+        });
+      } catch {
+        // ignore
+      }
 
       // Shield v2: load cached big blocklist instantly, refresh in background
       loadBlocklistFromCache();

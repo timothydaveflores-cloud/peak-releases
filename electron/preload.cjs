@@ -184,6 +184,7 @@ contextBridge.exposeInMainWorld('peakDesktop', {
     }
   },
   getGpuSettings: () => ipcRenderer.invoke('peak:get-gpu-settings'),
+  clickGoogleVoiceMic: (webContentsId) => ipcRenderer.invoke('peak:google-voice-click-mic', webContentsId),
   setGpuSettings: (highPerformanceGpu) => ipcRenderer.invoke('peak:set-gpu-settings', Boolean(highPerformanceGpu)),
   getDownloadSettings: () => ipcRenderer.invoke('peak:get-download-settings'),
   setDownloadSettings: (patch) => ipcRenderer.invoke('peak:set-download-settings', patch && typeof patch === 'object' ? { defaultDir: typeof patch.defaultDir === 'string' ? patch.defaultDir : undefined, askEveryTime: typeof patch.askEveryTime === 'boolean' ? patch.askEveryTime : undefined } : {}),

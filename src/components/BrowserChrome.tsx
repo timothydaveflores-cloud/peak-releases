@@ -43,6 +43,7 @@ import {
   Settings,
   Home,
   Camera,
+  Mic,
 } from 'lucide-react';
 import type {
   BookmarkCategory,
@@ -250,9 +251,89 @@ export function BrowserChrome({
   const menuRef = useRef<HTMLDivElement>(null);
   const tabMenuRef = useRef<HTMLDivElement>(null);
   const selectOnMouseUpRef = useRef(false);
+  const [googleVoiceOpen, setGoogleVoiceOpen] = useState(false);
+  const googleVoiceRef = useRef<(HTMLElement & {
+    executeJavaScript?: (code: string, userGesture?: boolean) => Promise<unknown>;
+    focus?: () => void;
+  }) | null>(null);
+  const googleVoicePartition = isPrivate
+    ? 'incognito'
+    : profileId === 'work'
+    ? 'persist:work'
+    : 'persist:standard';
 
   const isSimple = Boolean(theme.simpleMode);
   const openPage = onOpenPage ?? onNavigate;
+
+  useEffect(() => {
+    if (!googleVoiceOpen) return;
+    const el = googleVoiceRef.current as (HTMLElement & { getWebContentsId?: () => number }) | null;
+    if (!el) return;
+    let disposed = false;
+
+    const getWcId = () => {
+      try {
+        return typeof el.getWebContentsId === 'function' ? el.getWebContentsId() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+
+    const triggerTrustedClick = () => {
+      if (disposed) return;
+      const wcId = getWcId();
+      if (typeof wcId === 'number' && window.peakDesktop?.clickGoogleVoiceMic) {
+        void window.peakDesktop.clickGoogleVoiceMic(wcId);
+      }
+    };
+
+    const onLoad = () => {
+      if (disposed) return;
+      window.setTimeout(triggerTrustedClick, 150);
+    };
+
+    const onNav = (event: Event) => {
+      const navEv = event as Event & { url?: string; isMainFrame?: boolean };
+      if (navEv.isMainFrame === false) return;
+      const nextUrl = navEv.url || '';
+      try {
+        const parsed = new URL(nextUrl);
+        if (parsed.hostname.endsWith('google.com') || parsed.hostname.endsWith('google.com.ph')) {
+          if (parsed.pathname === '/search') {
+            const q = parsed.searchParams.get('q');
+            if (q && q.trim()) {
+              setGoogleVoiceOpen(false);
+              navigateFromQuery(q.trim());
+            }
+          }
+          return;
+        }
+        // Google voice navigated directly to a site (e.g. facebook.com)
+        setGoogleVoiceOpen(false);
+        navigateFromQuery(nextUrl);
+      } catch {
+        // ignore
+      }
+    };
+
+    el.addEventListener('dom-ready', onLoad);
+    el.addEventListener('did-finish-load', onLoad);
+    el.addEventListener('did-stop-loading', onLoad);
+    el.addEventListener('did-navigate', onNav);
+    el.addEventListener('did-navigate-in-page', onNav);
+
+    const initialTimer = window.setTimeout(triggerTrustedClick, 500);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(initialTimer);
+      el.removeEventListener('dom-ready', onLoad);
+      el.removeEventListener('did-finish-load', onLoad);
+      el.removeEventListener('did-stop-loading', onLoad);
+      el.removeEventListener('did-navigate', onNav);
+      el.removeEventListener('did-navigate-in-page', onNav);
+    };
+  }, [googleVoiceOpen]);
 
   useEffect(() => {
     if (!addressFocused) {
@@ -382,17 +463,8 @@ export function BrowserChrome({
   const canGoBack = activeTab.historyIndex > 0;
   const canGoForward = activeTab.historyIndex < activeTab.history.length - 1;
 
-  const submitAddress = (e: React.FormEvent) => {
-    e.preventDefault();
-    const picked = suggestIdx >= 0 ? suggestions[suggestIdx] : undefined;
-    if (picked) {
-      setSuggestIdx(-1);
-      setAddressFocused(false);
-      addressRef.current?.blur();
-      onNavigate(picked.url);
-      return;
-    }
-    const trimmed = addressValue.trim();
+  const navigateFromQuery = (raw: string) => {
+    const trimmed = raw.trim();
     if (!trimmed) return;
     let target = trimmed;
     if (isInternalUrl(trimmed) || /^https?:\/\//i.test(trimmed)) {
@@ -407,10 +479,29 @@ export function BrowserChrome({
     onNavigate(target);
   };
 
+  const submitAddress = (e: React.FormEvent) => {
+    e.preventDefault();
+    const picked = suggestIdx >= 0 ? suggestions[suggestIdx] : undefined;
+    if (picked) {
+      setSuggestIdx(-1);
+      setAddressFocused(false);
+      addressRef.current?.blur();
+      onNavigate(picked.url);
+      return;
+    }
+    navigateFromQuery(addressValue);
+  };
+
+  const toggleVoiceSearch = () => {
+    setGoogleVoiceOpen((v) => !v);
+    setAddressFocused(false);
+  };
+
   const closeAllPopovers = () => {
     setShieldPopoverOpen(false);
     setEcoPopoverOpen(false);
     setMenuOpen(false);
+    setGoogleVoiceOpen(false);
   };
 
   const renderTabButton = (tab: BrowserTab, vertical: boolean) => {
@@ -794,18 +885,34 @@ export function BrowserChrome({
               aria-label="Address bar"
               className={`w-full pl-9 ${
                 isInternalUrl(activeTab.url)
-                  ? 'pr-3'
+                  ? 'pr-10'
                   : onZoomChange
                     ? Math.abs(zoomFactor - 1) > 0.01
-                      ? 'pr-52'
-                      : 'pr-44'
-                    : 'pr-24'
+                      ? 'pr-60'
+                      : 'pr-52'
+                    : 'pr-32'
               } ${
                 isCompact ? 'py-1.5 text-xs' : 'py-2 text-[13px]'
               } font-mono rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-canvas)] text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:bg-[var(--vesper-surface)] focus:outline-none transition-colors`}
             />
-            {!isInternalUrl(activeTab.url) && (
-              <div className="absolute right-2 flex items-center gap-0.5">
+            <div className="absolute right-2 flex items-center gap-0.5">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={toggleVoiceSearch}
+                title={googleVoiceOpen ? 'Close Google voice search' : 'Search with voice (Google)'}
+                aria-label={googleVoiceOpen ? 'Close Google voice search' : 'Search with voice'}
+                aria-pressed={googleVoiceOpen}
+                className={`p-1 rounded cursor-pointer transition-colors ${
+                  googleVoiceOpen
+                    ? 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]'
+                    : 'hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-accent)]'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+              </button>
+              {!isInternalUrl(activeTab.url) && (
+                <>
                 {onZoomChange && (
                   <div className="flex items-center gap-0.5">
                     <button
@@ -901,11 +1008,51 @@ export function BrowserChrome({
                     }`}
                   />
                 </button>
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </form>
 
-          {addressFocused && suggestions.length > 0 && (
+          {googleVoiceOpen && (
+            <div className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-2xl overflow-hidden">
+              <div className="px-3 py-2 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-medium">
+                  <Mic className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
+                  Speak now — Google voice search
+                </span>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setGoogleVoiceOpen(false)}
+                  className="p-1 rounded hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+                  aria-label="Close voice search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="h-[260px] bg-white">
+                {isDesktop ? (
+                  React.createElement('webview', {
+                    key: `google-voice-${profileId}-${isPrivate ? 'p' : 'n'}`,
+                    ref: googleVoiceRef,
+                    src: 'https://www.google.com/',
+                    partition: googleVoicePartition,
+                    allowpopups: 'true',
+                    style: { width: '100%', height: '100%' },
+                  })
+                ) : (
+                  <iframe
+                    title="Google voice search"
+                    src="https://www.google.com/"
+                    allow="microphone"
+                    className="w-full h-full border-0"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {addressFocused && !googleVoiceOpen && suggestions.length > 0 && (
             <div className="absolute left-0 right-0 top-full mt-1.5 z-50 rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] shadow-xl overflow-hidden divide-y divide-[var(--vesper-border)]">
               {suggestions.map((s, si) => (
                 <button

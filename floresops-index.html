@@ -40,6 +40,9 @@
 
   <title>FloresOps | Software Studio</title>
 
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+
   <style>
     :root {
       --bg: #FFFFFF;
@@ -400,6 +403,48 @@
       footer { flex-direction: column; text-align: center; }
       .footer-links button { margin: 0 8px; }
     }
+    /* Refresh */
+    html { scroll-behavior: smooth; }
+    :root { --text-main:#10203A; --text-muted:#4A5772; --surface:#F3F6FC; --border:#DCE3F0; --border-hover:#1D4ED8; --accent:#1D4ED8; }
+    main { padding-top:56px; }
+    section[class], h2[id] { scroll-margin-top:90px; }
+    .hero { max-width:none; display:grid; grid-template-columns:1.6fr 1fr; gap:48px; align-items:center; margin-bottom:64px; }
+    .hero h1 { font-size:clamp(34px,5.5vw,56px); }
+    .hero-list { list-style:none; border-top:3px solid #93C5FD; }
+    .hero-list a { display:block; padding:12px 2px; border-bottom:1px solid var(--border); color:var(--text-main); font-weight:700; text-decoration:none; }
+    .hero-list a:hover { color:var(--accent); background:var(--surface); }
+    .section-title { font-size:24px; border:0; margin-bottom:16px; }
+    .grid-products { grid-template-columns:repeat(6,1fr); gap:16px; }
+    .card { grid-column:span 2; padding:24px; }
+    .card:nth-child(-n+2) { grid-column:span 3; background:var(--surface); }
+    .card:hover { box-shadow:none; }
+    .card-icon { color:var(--accent); background:#fff; margin-bottom:16px; }
+    .card-tag { text-transform:none; letter-spacing:0; font-size:12px; }
+    .card .btn-outline { background:var(--text-main); border-color:var(--text-main); color:#fff; padding:9px 14px; }
+    .card .btn-outline:hover { background:var(--accent); border-color:var(--accent); }
+    .whats-new { font-size:13px; color:var(--accent); font-weight:600; }
+    a:focus-visible, button:focus-visible { outline:3px solid #93C5FD; outline-offset:2px; }
+    @media (max-width:900px) { .card, .card:nth-child(-n+2) { grid-column:span 3; } .card:last-child { grid-column:span 6; } }
+    @media (max-width:768px) { .hero { grid-template-columns:1fr; gap:28px; } .nav-links { gap:8px; } }
+    @media (max-width:600px) { .card, .card:nth-child(-n+2), .card:last-child { grid-column:span 6; } }
+    .card { scroll-margin-top:90px; }
+    body { background:linear-gradient(180deg,#EAF1FF 0,#FFFFFF 520px); }
+    .hero { display:block; max-width:780px; margin:0 auto 72px; text-align:center; }
+    .hero p { margin:0 auto; }
+    .hero-list { display:flex; flex-wrap:wrap; justify-content:center; gap:10px; border:0; margin-top:28px; }
+    .hero-list a { display:flex; align-items:center; gap:8px; padding:9px 14px; border:1px solid var(--border); border-radius:99px; background:#fff; font-size:13.5px; font-weight:600; box-shadow:0 2px 8px rgba(16,32,58,.06); }
+    .hero-list a:hover { border-color:var(--accent); background:#fff; box-shadow:0 6px 16px rgba(29,78,216,.16); }
+    .hero-list svg { color:var(--accent); }
+    .card { box-shadow:0 2px 10px rgba(16,32,58,.05); }
+    .card:hover { box-shadow:0 12px 28px rgba(29,78,216,.12); }
+    .card:nth-child(-n+2) { background:linear-gradient(145deg,#FFFFFF,#EEF3FF); }
+    body { font-family:"Inter",-apple-system,"Segoe UI",Roboto,Arial,sans-serif; }
+    button, input { font-family:inherit; }
+    .brand, .hero h1 { font-weight:700; }
+    .hero h1 { letter-spacing:-0.03em; }
+    .section-title, .card h3, .panel h3 { font-weight:600; letter-spacing:-0.02em; }
+    .brand { font-size:20px; }
+    .brand-logo { width:30px; height:30px; border-radius:8px; }
   </style>
 </head>
 <body>
@@ -421,18 +466,26 @@
 
   <main>
     <section class="hero">
-      <span class="kicker">Independent Software Studio</span>
+      <div>
       <h1>Software, Operations, &amp; Games at the Edge.</h1>
       <p>FloresOps is a boutique product lab engineering financial utilities, B2B workflow automation, a privacy-first Windows desktop browser, free PC cleanup tools, and browser games.</p>
+        <ul class="hero-list">
+        <li><a href="#games"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9h12a4 4 0 0 1 4 4v2a3 3 0 0 1-4.8 2.4L14.5 15.5h-5l-2.7 1.9A3 3 0 0 1 2 15v-2a4 4 0 0 1 4-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13h.01"/></svg>FloresOps Games</a></li>
+        <li><a href="#peak"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 9h18M7 6.5h.01M10 6.5h.01M8 15l3.2-3.5L13.5 14l2.5-2.5L18 15"/></svg>Peak Browser</a></li>
+        <li><a href="#finance"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M18 17V9m-5 8v-3m-5 3V5"/></svg>FloresOps Finance</a></li>
+        <li><a href="#optimizer"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>PC Optimizer</a></li>
+        <li><a href="#copilot"><svg width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>Order Copilot</a></li>
+      </ul>
+      </div>
     </section>
 
     <h2 class="section-title" id="products">Live Products</h2>
     <section class="grid-products">
-      <article class="card">
+      <article class="card" id="games">
         <div class="card-icon">
           <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9h12a4 4 0 0 1 4 4v2a3 3 0 0 1-4.8 2.4L14.5 15.5h-5l-2.7 1.9A3 3 0 0 1 2 15v-2a4 4 0 0 1 4-4z"/><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13h.01"/></svg>
         </div>
-        <div class="card-tag">Web Arcade • Ad Inventory</div>
+        <div class="card-tag">Web Arcade, Ad Inventory</div>
         <h3>FloresOps Games</h3>
         <p>A fast-growing web arcade featuring custom-built indie titles like Harurot: Delivery King and Neon Tumbang Preso. Built for instant play and high mobile retention.</p>
         <div class="card-actions">
@@ -440,23 +493,24 @@
         </div>
       </article>
 
-      <article class="card">
+      <article class="card" id="peak">
         <div class="card-icon">
-          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 9h18M7 6.5h.01M10 6.5h.01M8 15l3.2-3.5L13.5 14l2.5-2.5L18 15"/></svg>
         </div>
-        <div class="card-tag">B2B SaaS • Operations</div>
-        <h3>Order Copilot</h3>
-        <p>An operational SaaS tool engineered to automate and optimize e-commerce order management, streamlining workflows for digital and physical storefronts.</p>
+        <div class="card-tag">Windows PC (x64), Freeware</div>
+        <h3>Peak Browser</h3>
+        <p>Privacy-first Windows 10/11 (x64) desktop browser with real ad &amp; tracker blocking, smart tab sleep &amp; multi-select wake controls, multi-window Work/Standard profiles, Split View, and a local encrypted Vault.</p>
         <div class="card-actions">
-          <a href="https://copilot.floresops.com" target="_blank" rel="noopener" class="btn-outline">Launch Copilot ↗</a>
+          <a href="https://github.com/timothydaveflores-cloud/peak-releases/releases/download/4.4.3/PeakBrowserSetup.exe" download class="btn-outline">Download for Windows (.exe)</a>
+          <a href="https://github.com/timothydaveflores-cloud/peak-releases/releases/tag/4.4.3" target="_blank" rel="noopener" class="whats-new">What’s new in 4.4.3</a>
         </div>
       </article>
 
-      <article class="card">
+      <article class="card" id="finance">
         <div class="card-icon">
           <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 3v18h18"/><path stroke-linecap="round" stroke-linejoin="round" d="M18 17V9m-5 8v-3m-5 3V5"/></svg>
         </div>
-        <div class="card-tag">Web App • Finance</div>
+        <div class="card-tag">Web App, Finance</div>
         <h3>FloresOps Finance</h3>
         <p>A dedicated financial management web application designed to strip away clutter, providing businesses and individuals with clear, practical money tracking.</p>
         <div class="card-actions">
@@ -464,11 +518,11 @@
         </div>
       </article>
 
-      <article class="card">
+      <article class="card" id="optimizer">
         <div class="card-icon">
           <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
         </div>
-        <div class="card-tag">Windows PC (x64) • Freeware</div>
+        <div class="card-tag">Windows PC (x64), Freeware</div>
         <h3>PC Optimizer</h3>
         <p>Free Windows 10/11 (x64) desktop utility to spot RAM hogs, 6 month unused apps, leftover folders, and large directories with Recycle Bin safety and theme skins.</p>
         <div class="card-actions">
@@ -476,15 +530,15 @@
         </div>
       </article>
 
-      <article class="card">
+      <article class="card" id="copilot">
         <div class="card-icon">
-          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path stroke-linecap="round" stroke-linejoin="round" d="M3 9h18M7 6.5h.01M10 6.5h.01M8 15l3.2-3.5L13.5 14l2.5-2.5L18 15"/></svg>
+          <svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
         </div>
-        <div class="card-tag">Windows PC (x64) • Freeware</div>
-        <h3>Peak Browser</h3>
-        <p>Privacy-first Windows 10/11 (x64) desktop browser with real ad &amp; tracker blocking, smart tab sleep &amp; multi-select wake controls, multi-window Work/Standard profiles, Split View, and a local encrypted Vault.</p>
+        <div class="card-tag">B2B SaaS, Operations</div>
+        <h3>Order Copilot</h3>
+        <p>An operational SaaS tool engineered to automate and optimize e-commerce order management, streamlining workflows for digital and physical storefronts.</p>
         <div class="card-actions">
-          <a href="/downloads/PeakBrowserSetup.exe" download class="btn-outline">Download for Windows (.exe)</a>
+          <a href="https://copilot.floresops.com" target="_blank" rel="noopener" class="btn-outline">Launch Copilot ↗</a>
         </div>
       </article>
     </section>
@@ -543,7 +597,7 @@
     </section>
   </main>
 
-  <footer>
+    <footer>
     <div>© 2026 FloresOps Software Studio. Based in the Philippines.</div>
     <div class="footer-links">
       <button type="button" onclick="openModal('support')">Support &amp; Donate</button>
@@ -689,5 +743,6 @@
       if (e.key === "Escape") closeModal();
     });
   </script>
+
 </body>
 </html>

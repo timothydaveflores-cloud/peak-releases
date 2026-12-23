@@ -512,10 +512,10 @@ export function BrowserChrome({
     const hoverTip = [
       tab.title,
       groupMeta ? `[${groupMeta.label}]` : '',
-      !isInternalUrl(tab.url) ? `Â· ${getTabDomainLabel(tab.url)}` : '',
-      isKeptAwake ? '(Never sleep â€” live in background)' : '',
-      isSleeping ? '(Sleeping â€” click to wake)' : '',
-      onCycleTabGroup ? 'Â· Right-click for options' : '',
+      !isInternalUrl(tab.url) ? `· ${getTabDomainLabel(tab.url)}` : '',
+      isKeptAwake ? '(Never sleep — live in background)' : '',
+      isSleeping ? '(Sleeping — click to wake)' : '',
+      onCycleTabGroup ? '· Right-click for options' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -595,10 +595,10 @@ export function BrowserChrome({
         } ${
           vertical
             ? `w-full px-2.5 ${isCompact ? 'py-1.5' : 'py-2'} rounded-[var(--vesper-radius-sm)]`
-            : `${isCompact ? 'h-8 px-2.5' : 'h-9 px-3'} max-w-[220px] min-w-[44px] flex-1 basis-0 overflow-hidden rounded-t-[var(--vesper-radius-sm)] border-r border-[var(--vesper-border)]/70 ${groupMeta ? groupMeta.bar : ''}`
+            : `${isCompact ? 'h-8 px-2.5' : 'h-9 px-3'} max-w-[220px] ${active ? 'min-w-[160px]' : 'min-w-[44px]'} flex-1 basis-0 overflow-hidden rounded-t-[var(--vesper-radius-sm)] border-r border-[var(--vesper-border)]/70 ${groupMeta ? groupMeta.bar : ''}`
         } ${
           active
-            ? 'bg-[var(--vesper-surface)] text-[var(--vesper-text)] font-medium shadow-sm'
+            ? 'bg-[var(--vesper-surface-hover)] text-[var(--vesper-text)] font-semibold shadow-md ring-2 ring-inset ring-[var(--vesper-accent)]'
             : isSleeping
             ? 'text-[var(--vesper-text-subtle)] opacity-75 hover:opacity-100 hover:bg-[var(--vesper-surface-hover)]'
             : 'text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)]'
@@ -838,7 +838,7 @@ export function BrowserChrome({
               <button
                 type="button"
                 onClick={() => onOpenSitePassport?.()}
-                title="Site Passport â€” Permissions, Vault Autofill & Forget This Site"
+                title="Site Passport — Permissions, Vault Autofill & Forget This Site"
                 aria-label="Open Site Passport"
                 className="absolute left-2 p-1 rounded hover:bg-[var(--vesper-surface-hover)] flex items-center cursor-pointer"
               >
@@ -972,7 +972,7 @@ export function BrowserChrome({
                     onClick={onOpenSitePassport}
                     title={
                       vaultUnlocked && vaultMatchCount > 0
-                        ? `${vaultMatchCount} saved Vault login${vaultMatchCount === 1 ? '' : 's'} â€” click to autofill`
+                        ? `${vaultMatchCount} saved Vault login${vaultMatchCount === 1 ? '' : 's'} — click to autofill`
                         : vaultUnlocked
                           ? 'Vault Autofill & Site Passport'
                           : 'Unlock Vault / Site Passport'
@@ -1024,7 +1024,7 @@ export function BrowserChrome({
               <div className="px-3 py-2 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-xs font-medium">
                   <Mic className="w-3.5 h-3.5 text-[var(--vesper-accent)]" />
-                  Speak now â€” Google voice search
+                  Speak now — Google voice search
                 </span>
                 <button
                   type="button"
@@ -1838,7 +1838,7 @@ export function BrowserChrome({
             <div className="flex-1 overflow-y-auto vesper-scroll p-2 space-y-1">
               <div className="flex items-center justify-between px-1.5 pb-1">
                 <span className="text-[11px] font-medium text-[var(--vesper-text-subtle)] tabular-nums">
-                  Tabs Â· {tabs.length}
+                  Tabs · {tabs.length}
                   {sleepingTabCount > 0 ? ` (${sleepingTabCount} asleep)` : ''}
                 </span>
                 <div className="flex items-center gap-0.5">
@@ -2094,7 +2094,7 @@ export function BrowserChrome({
             </p>
             {statuses.length > 0 && (
               <p className="text-[11px] text-[var(--vesper-accent)] font-medium">
-                {statuses.join(' Â· ')}
+                {statuses.join(' · ')}
               </p>
             )}
           </div>

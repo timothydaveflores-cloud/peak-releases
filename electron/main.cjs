@@ -382,6 +382,12 @@ const YOUTUBE_AD_SKIPPER_JS = `
           timedOutForThisAd = false;
           lastSeekedDuration = -1;
         }
+        // Back-to-back ads: a new ad length restarts the 8s window
+        if (lastSeekedDuration > 0 && Number.isFinite(video.duration) && Math.abs(video.duration - lastSeekedDuration) > 0.5) {
+          adStartedAt = now;
+          timedOutForThisAd = false;
+          lastSeekedDuration = -1;
+        }
         // Safety fallback: if YouTube holds the ad > 8s (buffering/server-side), show the player normally
         if (now - adStartedAt > 8000) {
           if (!timedOutForThisAd) {
@@ -992,18 +998,22 @@ function installShieldOnSession(targetSession, partitionName) {
         if (!sources || !sources.length) { callback({}); return; }
         const ownerWin = getOwnerWindow(wc);
         const items = sources.map((s, idx) => ({ idx, name: s.name, isScreen: String(s.id || '').startsWith('screen:'), thumb: s.thumbnail && !s.thumbnail.isEmpty() ? s.thumbnail.toDataURL() : '' }));
-        const chosenIdx = await new Promise((resolve) => {
+        const pick = await new Promise((resolve) => {
           let done = false;
           const finish = (v) => { if (!done) { done = true; resolve(v); } };
           const picker = new BrowserWindow({ width: 840, height: 560, parent: ownerWin && !ownerWin.isDestroyed() ? ownerWin : undefined, autoHideMenuBar: true, title: 'Share your screen - Peak', backgroundColor: '#0f172a', webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } });
-          const html = '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;height:100vh}header{padding:12px 16px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}.grid{padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;overflow:auto}.card{border:1px solid #334155;border-radius:10px;background:#1e293b;padding:8px;cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:left;color:inherit}.card:hover{border-color:#38bdf8}.thumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:#020617}.name{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tag{font-size:10px;color:#94a3b8;text-transform:uppercase}button{background:#334155;color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}</style></head><body><header><strong>Choose a screen or window</strong><button id="c">Cancel</button></header><div class="grid" id="g"></div><script>const items=' + JSON.stringify(items).replace(/</g, '\u003c') + ';const g=document.getElementById("g");items.forEach(it=>{const b=document.createElement("button");b.className="card";b.innerHTML=(it.thumb?`<img class="thumb" src="${it.thumb}">`:`<div class="thumb"></div>`)+`<div class="tag">${it.isScreen?"Screen":"Window"}</div><div class="name">${it.name.replace(/</g,"&lt;")}</div>`;b.onclick=()=>{console.log("PEAK_PICK:"+it.idx);window.close()};g.appendChild(b)});document.getElementById("c").onclick=()=>{console.log("PEAK_PICK:-1");window.close()};</script></body></html>';
+          const html = '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;height:100vh}header{padding:12px 16px;border-bottom:1px solid #1e293b;display:flex;justify-content:space-between;align-items:center}.grid{padding:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px;overflow:auto}.card{border:1px solid #334155;border-radius:10px;background:#1e293b;padding:8px;cursor:pointer;display:flex;flex-direction:column;gap:6px;text-align:left;color:inherit}.card:hover{border-color:#38bdf8}.thumb{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:#020617}.name{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tag{font-size:10px;color:#94a3b8;text-transform:uppercase}button{background:#334155;color:#fff;border:0;border-radius:8px;padding:6px 12px;cursor:pointer}</style></head><body><header><strong>Choose a screen or window</strong><label><input type="checkbox" id="a"> Share system audio</label><button id="c">Cancel</button></header><div class="grid" id="g"></div><script>const items=' + JSON.stringify(items).replace(/</g, '\u003c') + ';const g=document.getElementById("g");items.forEach(it=>{const b=document.createElement("button");b.className="card";b.innerHTML=(it.thumb?`<img class="thumb" src="${it.thumb}">`:`<div class="thumb"></div>`)+`<div class="tag">${it.isScreen?"Screen":"Window"}</div><div class="name">${it.name.replace(/</g,"&lt;")}</div>`;b.onclick=()=>{console.log("PEAK_PICK:"+it.idx+":"+(document.getElementById("a").checked?1:0));window.close()};g.appendChild(b)});document.getElementById("c").onclick=()=>{console.log("PEAK_PICK:-1");window.close()};</script></body></html>';
           picker.webContents.on('console-message', (_e, _l, msg) => { if (typeof msg === 'string' && msg.startsWith('PEAK_PICK:')) { const parts = msg.slice(10).split(':'); const idx = Number(parts[0]); const audio = parts[1] === '1'; finish({ idx: Number.isFinite(idx) ? idx : -1, audio }); } });
-          picker.on('closed', () => finish({ idx: -1, audio: false }));
+          picker.on('closed', () => setTimeout(() => finish({ idx: -1, audio: false }), 500)); // let the pick message arrive first
           picker.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
         });
-        if (chosenIdx < 0 || chosenIdx >= sources.length) { callback({}); return; }
-        callback({ video: sources[chosenIdx], audio: request.audioRequested ? 'loopback' : undefined });
-      } catch { callback({}); }
+        if (pick.idx < 0 || pick.idx >= sources.length) { callback({}); return; }
+        const streams = { video: sources[pick.idx] };
+        // Only include the audio key when audio is wanted
+        if (request.audioRequested && pick.audio) streams.audio = 'loopback';
+        console.log('[screen-share] picked', pick.idx, sources[pick.idx].name);
+        callback(streams);
+      } catch (err) { console.error('[screen-share]', err); callback({}); }
     });
   }
 
@@ -1844,8 +1854,24 @@ ipcMain.handle('peak:read-browser-bookmarks', (_event, browserId) => {
   }
 });
 
+// Replays a browser key in Peak's own UI, where App.tsx handles it
+function sendNavKey(win, key, altKey, mods) {
+  if (!win || win.isDestroyed()) return;
+  const init = JSON.stringify({ key, altKey, ...mods, bubbles: true, cancelable: true });
+  win.webContents.executeJavaScript(`window.dispatchEvent(new KeyboardEvent('keydown', ${init}))`).catch(() => {});
+}
+
 app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return;
+
+  // Mouse side buttons over a web page
+  contents.on('dom-ready', () => {
+    contents.executeJavaScript(`if (!window.__peakSideButtons) { window.__peakSideButtons = true; window.addEventListener('mouseup', (e) => { if (e.isTrusted && (e.button === 3 || e.button === 4)) { e.preventDefault(); console.log('PEAK_NAV:' + e.button); } }, true); }`).catch(() => {});
+  });
+  contents.on('console-message', (e) => {
+    if (e.message !== 'PEAK_NAV:3' && e.message !== 'PEAK_NAV:4') return;
+    sendNavKey(getOwnerWindow(contents), e.message.endsWith('3') ? 'ArrowLeft' : 'ArrowRight', true);
+  });
 
   contents.once('destroyed', () => {
     clearPendingForWebContents(contents.id);
@@ -1856,25 +1882,12 @@ app.on('web-contents-created', (_event, contents) => {
   contents.setWindowOpenHandler(({ url, disposition }) => {
     const parentUrl = String(contents.getURL() || '');
     const isWorkspaceContext = /https?:\/\/([a-z0-9-]+\.)?(mail\.google\.com|docs\.google\.com|sheets\.google\.com|drive\.google\.com|googleusercontent\.com)(\/|$)/i.test(parentUrl);
-    const targetIsWorkspace = (() => {
-      if (!url || url === 'about:blank') return true;
-      try {
-        const h = new URL(url).hostname.toLowerCase();
-        return (
-          h === 'docs.google.com' || h.endsWith('.docs.google.com') ||
-          h === 'sheets.google.com' || h.endsWith('.sheets.google.com') ||
-          h === 'drive.google.com' || h.endsWith('.drive.google.com') ||
-          h === 'mail.google.com' || h.endsWith('.mail.google.com')
-        );
-      } catch {
-        return false;
-      }
-    })();
-    if (isWorkspaceContext && targetIsWorkspace) {
+    if (isWorkspaceContext && (!url || url === 'about:blank' || /^https:\/\/(docs|sheets|drive|mail)\.google\.com\//i.test(url))) {
       const ownerWin = getOwnerWindow(contents);
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
+          show: false, // stays hidden; did-create-window moves the page into a tab
           width: 1220,
           height: 840,
           autoHideMenuBar: true,
@@ -1948,6 +1961,29 @@ app.on('web-contents-created', (_event, contents) => {
       }
     }
     return { action: 'deny' };
+  });
+
+  // Google apps need a real window handle, so move its first page into a Peak tab
+  contents.on('did-create-window', (child, details) => {
+    if (!details.options || details.options.show !== false) return;
+    let done = false;
+    const reveal = () => {
+      if (done || child.isDestroyed()) return;
+      done = true;
+      child.show();
+    };
+    const toTab = (url) => {
+      if (done || !/^https?:\/\//i.test(url || '')) return;
+      const owner = getOwnerWindow(contents);
+      // Gmail pop-outs are filled by the opener, so they must stay windows
+      if (!owner || /[?&]view=(cm|btop|lg)\b|\/mail\/u\/\d+\/popout/.test(url)) return reveal();
+      done = true;
+      owner.webContents.send('peak:open-new-tab', url, { activate: true });
+      setImmediate(() => { if (!child.isDestroyed()) child.destroy(); });
+    };
+    child.webContents.on('did-start-navigation', (nav) => { if (nav.isMainFrame) toTab(nav.url); });
+    setTimeout(reveal, 4000);
+    toTab(details.url);
   });
 
   // Track real user clicks/keys so popup ads without a click can be denied
@@ -2031,6 +2067,18 @@ function consumeWebviewCtrl(wc) {
 }
   contents.on('before-input-event', (event, input) => {
     if (input && (input.control || input.meta)) markWebviewCtrl(contents);
+    if (input.type === 'keyDown' && input.control && !input.alt && input.key === 'Tab') {
+      event.preventDefault();
+      sendNavKey(getOwnerWindow(contents), 'Tab', false, { ctrlKey: true, shiftKey: Boolean(input.shift) });
+      return;
+    }
+    // Alt+Left, Alt+Right and F5 while a web page has focus
+    const altArrow = input.alt && !input.control && (input.key === 'ArrowLeft' || input.key === 'ArrowRight');
+    if (input.type === 'keyDown' && (altArrow || input.key === 'F5')) {
+      event.preventDefault();
+      sendNavKey(getOwnerWindow(contents), input.key, Boolean(altArrow));
+      return;
+    }
   // Browser shortcuts must work even while a web page has keyboard focus:
   // forward them to the Peak window instead of letting the page swallow them.
   if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt) {

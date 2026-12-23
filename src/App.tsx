@@ -117,6 +117,27 @@ interface SessionSnapshot {
 
 type SessionSnapshotMap = Record<string, SessionSnapshot[]>;
 
+
+const PEAK_SITE_VISITS_KEY = 'peak_site_visits_v1';
+function recordPeakSiteVisit(rawUrl: string) {
+  try {
+    if (!rawUrl || typeof rawUrl !== 'string') return;
+    const u = new URL(rawUrl);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+    const domain = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (!domain) return;
+    const raw = JSON.parse(window.localStorage.getItem(PEAK_SITE_VISITS_KEY) || '{}');
+    const map = raw && typeof raw === 'object' ? raw : {};
+    const prev = map[domain];
+    map[domain] = {
+      domain,
+      url: u.toString(),
+      count: (prev && typeof prev.count === 'number' ? prev.count : 0) + 1,
+    };
+    window.localStorage.setItem(PEAK_SITE_VISITS_KEY, JSON.stringify(map));
+  } catch {}
+}
+
 function loadSessionSnapshots(): SessionSnapshotMap {
   try {
     const raw = JSON.parse(localStorage.getItem(SESSION_SNAPSHOTS_KEY) || '{}') as SessionSnapshotMap;
@@ -1910,7 +1931,7 @@ export default function App() {
       tabId: string,
       patch: { url?: string; title?: string; favicon?: string }
     ) => {
-      if (!isPrivate) recordNavigation(profileId, tabId, patch);
+      if (!isPrivate) { recordNavigation(profileId, tabId, patch); if (patch.url) recordPeakSiteVisit(patch.url); }
       const updateTab = (t: BrowserTab) => {
         if (t.id !== tabId) return t;
         const nextUrl = patch.url ?? t.url;
@@ -2029,6 +2050,13 @@ export default function App() {
   // Global Keyboard Shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.key === 'Tab') {
+        e.preventDefault();
+        const i = currentTabs.findIndex((t) => t.id === activeTab.id);
+        const next = currentTabs[(i + (e.shiftKey ? -1 : 1) + currentTabs.length) % currentTabs.length];
+        if (next) handleSelectTab(next.id);
+        return;
+      }
       if (e.key === 'F5') {
         e.preventDefault();
         setTabReloadKeys((prev) => ({ ...prev, [activeTab.id]: (prev[activeTab.id] ?? 0) + 1 }));
@@ -2114,9 +2142,24 @@ export default function App() {
         applySiteZoom(1);
       }
     };
+    // Mouse side buttons over Peak's own pages and toolbar
+    const onSideButton = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      if (e.button === 3) handleBack();
+      else handleForward();
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('mouseup', onSideButton);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mouseup', onSideButton);
+    };
   }, [
+    currentTabs,
+    handleSelectTab,
+    handleBack,
+    handleForward,
     handleNewTab,
     handleCloseTab,
     handleReopenClosedTab,

@@ -142,9 +142,13 @@ export function PageContextMenu({
       <div
         ref={ref}
         role="menu"
-      style={{ left, top }}
-      className="fixed z-50 w-[268px] max-h-[calc(100dvh-16px)] overflow-y-auto vesper-scroll rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl py-1.5 text-xs"
-    >
+        onMouseDown={(e) => {
+          // Keep focus inside the webview so Cut/Copy/Paste/Select all hit the right target.
+          e.preventDefault();
+        }}
+        style={{ left, top }}
+        className="fixed z-50 w-[268px] max-h-[calc(100dvh-16px)] overflow-y-auto vesper-scroll rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] bg-[var(--vesper-surface)] text-[var(--vesper-text)] shadow-xl py-1.5 text-xs"
+      >
       {/* Spelling Suggestions */}
       {misspelled && (
         <div className="py-0.5 border-b border-[var(--vesper-border)]">
@@ -411,8 +415,7 @@ export function PageContextMenu({
             <button
               type="button"
               onClick={() => {
-                if (menu.isEditable) onEditAction(menu.webContentsId, 'copy');
-                else if (selected) void copyText(selected);
+                onEditAction(menu.webContentsId, 'copy');
                 onClose();
               }}
               className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"

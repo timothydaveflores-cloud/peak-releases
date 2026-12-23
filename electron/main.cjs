@@ -7,7 +7,7 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, session, shell, net, nativeTheme, webContents} = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents} = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -1430,14 +1430,52 @@ function findWebContentsById(id) {
   return webContents.fromId(id) || null;
 }
 
+const lastContextMenuData = new Map();
+
 ipcMain.on('peak:context-edit-action', (_event, raw) => {
   if (!raw || typeof raw !== 'object') return;
   const wc = findWebContentsById(raw.webContentsId);
-  if (!wc || wc.isDestroyed()) return;
-  if (raw.action === 'cut') wc.cut();
-  else if (raw.action === 'copy') wc.copy();
-  else if (raw.action === 'paste') wc.paste();
-  else if (raw.action === 'selectAll') wc.selectAll();
+  if (!wc || wc.isDestroyed() || wc.getType() !== 'webview') return;
+  const action = raw.action;
+  if (!['cut', 'copy', 'paste', 'selectAll'].includes(action)) return;
+  // For Copy, write Chromium's exact untruncated selection directly from the main process
+  // so it always lands on the Windows clipboard even after clicking the host context menu.
+  if (action === 'copy') {
+    const saved = lastContextMenuData.get(wc.id);
+    if (saved && saved.selectionText && saved.selectionText.length > 0) {
+      try {
+        clipboard.writeText(saved.selectionText);
+        return;
+      } catch {
+        // fall through to native wc.copy()
+      }
+    }
+  }
+  // For Cut/Paste/Select all (or Copy fallback): wait for the overlay to unmount,
+  // refocus the window & webview, wait for Chromium to commit focus, then run the command.
+  setTimeout(() => {
+    if (wc.isDestroyed()) return;
+    try {
+      const ownerWin = getOwnerWindow(wc);
+      if (ownerWin && !ownerWin.isDestroyed() && !ownerWin.isFocused()) {
+        ownerWin.focus();
+      }
+      wc.focus();
+    } catch {
+      // ignore focus errors
+    }
+    setTimeout(() => {
+      if (wc.isDestroyed()) return;
+      try {
+        if (action === 'cut') wc.cut();
+        else if (action === 'copy') wc.copy();
+        else if (action === 'paste') wc.paste();
+        else if (action === 'selectAll') wc.selectAll();
+      } catch {
+        // ignore edit errors on closed frames
+      }
+    }, 60);
+  }, 20);
 });
 
 ipcMain.on('peak:context-download-url', (_event, raw) => {
@@ -2129,36 +2167,378 @@ function consumeWebviewCtrl(wc) {
     zoomWin.webContents.send('peak:zoom-wheel', delta);
   });
 
+  contents.once('destroyed', () => {
+    lastContextMenuData.delete(contents.id);
+  });
+
   contents.on('context-menu', (event, params) => {
     event.preventDefault();
     const ownerWin = getOwnerWindow(contents);
     if (!ownerWin || ownerWin.isDestroyed()) return;
+
     const safeUrl = (u) => (typeof u === 'string' && /^https?:\/\//i.test(u) ? u : '');
-    ownerWin.webContents.send('peak:page-context-menu', {
-      webContentsId: contents.id,
-      x: Number(params.x) || 0,
-      y: Number(params.y) || 0,
-      pageURL: safeUrl(params.pageURL || contents.getURL()),
-      linkURL: safeUrl(params.linkURL),
-      linkText: typeof params.linkText === 'string' ? params.linkText.slice(0, 300) : '',
-      srcURL: safeUrl(params.srcURL),
-      mediaType: params.mediaType || 'none',
-      selectionText: typeof params.selectionText === 'string' ? params.selectionText.slice(0, 200) : '',
-      misspelledWord: typeof params.misspelledWord === 'string' ? params.misspelledWord.slice(0, 80) : '',
-      dictionarySuggestions: Array.isArray(params.dictionarySuggestions)
-        ? params.dictionarySuggestions.filter((s) => typeof s === 'string').slice(0, 5)
-        : [],
-      isEditable: Boolean(params.isEditable),
-      editFlags: {
-        canCut: Boolean(params.editFlags && params.editFlags.canCut),
-        canCopy: Boolean(params.editFlags && params.editFlags.canCopy),
-        canPaste: Boolean(params.editFlags && params.editFlags.canPaste),
-        canSelectAll: Boolean(params.editFlags && params.editFlags.canSelectAll),
-      },
-      // PEAK_V358_NAV_HISTORY
-      canGoBack: contents.navigationHistory ? contents.navigationHistory.canGoBack() : contents.canGoBack(),
-      canGoForward: contents.navigationHistory ? contents.navigationHistory.canGoForward() : contents.canGoForward(),
+    const pageURL = safeUrl(params.pageURL || contents.getURL());
+    const linkURL = safeUrl(params.linkURL);
+    const linkText = typeof params.linkText === 'string' ? params.linkText.trim().slice(0, 300) : '';
+    const srcURL = safeUrl(params.srcURL);
+    const selectionFull = typeof params.selectionText === 'string' ? params.selectionText : '';
+    const selectionTrimmed = selectionFull.trim();
+    const hasSelection = selectionTrimmed.length > 0;
+    const isEditable = Boolean(params.isEditable);
+    const hasImage = Boolean(srcURL) && params.mediaType === 'image';
+    const hasVideo = params.mediaType === 'video';
+    const misspelled = typeof params.misspelledWord === 'string' ? params.misspelledWord.trim().slice(0, 80) : '';
+    const suggestions = Array.isArray(params.dictionarySuggestions)
+      ? params.dictionarySuggestions.filter((s) => typeof s === 'string').slice(0, 5)
+      : [];
+    const canGoBack = contents.navigationHistory ? contents.navigationHistory.canGoBack() : contents.canGoBack();
+    const canGoForward = contents.navigationHistory ? contents.navigationHistory.canGoForward() : contents.canGoForward();
+    const hasClipboard = (() => {
+      try {
+        return clipboard.availableFormats().length > 0 || clipboard.readText().length > 0;
+      } catch {
+        return false;
+      }
+    })();
+
+    lastContextMenuData.set(contents.id, {
+      selectionText: selectionFull,
+      isEditable,
+      savedAt: Date.now(),
     });
+
+    const openTab = (url) => {
+      if (!url || ownerWin.isDestroyed()) return;
+      ownerWin.webContents.send('peak:open-new-tab', url, { activate: true });
+    };
+    const openNewWin = (url, isPrivate) => {
+      if (!url || !baseAppUrl || !isAllowedWindowUrl(url)) return;
+      const targetUrl = buildWindowUrl({ initialUrl: url, isPrivate });
+      if (!targetUrl) return;
+      createMainWindow(targetUrl, {
+        isPrivate,
+        cascade: true,
+        width: 1360,
+        height: 860,
+      });
+    };
+    const safeCopyText = (txt) => {
+      if (!txt) return;
+      try {
+        clipboard.writeText(txt);
+      } catch {
+        // ignore clipboard write errors
+      }
+    };
+    const runMediaAction = (action) => {
+      if (contents.isDestroyed()) return;
+      const x = Number(params.x) || 0;
+      const y = Number(params.y) || 0;
+      const script = `(() => {
+        const el = document.elementFromPoint(${JSON.stringify(x)}, ${JSON.stringify(y)});
+        const video = (el && el.tagName === 'VIDEO' ? el : (el && el.closest ? el.closest('video') : null)) || document.querySelector('video');
+        if (!video) return false;
+        if (${JSON.stringify(action)} === 'loop') {
+          video.loop = !video.loop;
+          return true;
+        }
+        if (document.pictureInPictureElement === video) {
+          document.exitPictureInPicture().catch(() => {});
+        } else if (typeof video.requestPictureInPicture === 'function') {
+          video.requestPictureInPicture().catch(() => {});
+        }
+        return true;
+      })();`;
+      contents.executeJavaScript(script, true).catch(() => {});
+    };
+
+    const template = [];
+    const addSection = (items) => {
+      const valid = items.filter(Boolean);
+      if (!valid.length) return;
+      if (template.length > 0) template.push({ type: 'separator' });
+      template.push(...valid);
+    };
+
+    // Spelling suggestions
+    if (misspelled) {
+      const spellItems = [];
+      if (suggestions.length > 0) {
+        for (const word of suggestions) {
+          spellItems.push({
+            label: word,
+            click: () => {
+              if (!contents.isDestroyed()) contents.replaceMisspelling(word.slice(0, 80));
+            },
+          });
+        }
+      } else {
+        spellItems.push({ label: 'No spelling suggestions', enabled: false });
+      }
+      if (contents.session && typeof contents.session.addWordToSpellCheckerDictionary === 'function') {
+        spellItems.push({
+          label: `Add "${misspelled}" to dictionary`,
+          click: () => {
+            if (!contents.isDestroyed()) contents.session.addWordToSpellCheckerDictionary(misspelled);
+          },
+        });
+      }
+      addSection(spellItems);
+    }
+
+    // Link actions
+    if (linkURL) {
+      addSection([
+        { label: 'Open link in new tab', click: () => openTab(linkURL) },
+        { label: 'Open link in new window', click: () => openNewWin(linkURL, false) },
+        { label: 'Open link in private window', click: () => openNewWin(linkURL, true) },
+        { label: 'Copy link address', click: () => safeCopyText(linkURL) },
+        linkText ? { label: 'Copy link text', click: () => safeCopyText(linkText) } : null,
+        {
+          label: 'Save link as...',
+          click: () => {
+            if (!contents.isDestroyed()) contents.downloadURL(linkURL);
+          },
+        },
+      ]);
+    }
+
+    // Image actions
+    if (hasImage) {
+      addSection([
+        { label: 'Open image in new tab', click: () => openTab(srcURL) },
+        {
+          label: 'Copy image',
+          click: () => {
+            if (!contents.isDestroyed()) contents.copyImageAt(Number(params.x) || 0, Number(params.y) || 0);
+          },
+        },
+        { label: 'Copy image address', click: () => safeCopyText(srcURL) },
+        {
+          label: 'Search image with Google',
+          click: () => openTab('https://lens.google.com/uploadbyurl?url=' + encodeURIComponent(srcURL)),
+        },
+        {
+          label: 'Save image as...',
+          click: () => {
+            if (!contents.isDestroyed()) contents.downloadURL(srcURL);
+          },
+        },
+      ]);
+    }
+
+    // Video actions
+    if (hasVideo) {
+      addSection([
+        { label: 'Picture-in-Picture', click: () => runMediaAction('pip') },
+        { label: 'Toggle loop', click: () => runMediaAction('loop') },
+        srcURL
+          ? {
+              label: 'Save video as...',
+              click: () => {
+                if (!contents.isDestroyed()) contents.downloadURL(srcURL);
+              },
+            }
+          : null,
+      ]);
+    }
+
+    // Editing & selection (native OS menu keeps focus inside Gmail/pages)
+    if (isEditable || hasSelection) {
+      const shortSel = selectionTrimmed.length > 32 ? selectionTrimmed.slice(0, 32) + '...' : selectionTrimmed;
+      addSection([
+        isEditable
+          ? {
+              label: 'Cut',
+              accelerator: 'CmdOrCtrl+X',
+              registerAccelerator: false,
+              enabled: Boolean(params.editFlags && params.editFlags.canCut),
+              click: () => {
+                if (!contents.isDestroyed()) contents.cut();
+              },
+            }
+          : null,
+        hasSelection || (params.editFlags && params.editFlags.canCopy)
+          ? {
+              label: 'Copy',
+              accelerator: 'CmdOrCtrl+C',
+              registerAccelerator: false,
+              enabled: Boolean(hasSelection || (params.editFlags && params.editFlags.canCopy)),
+              click: () => {
+                if (!isEditable && selectionFull) {
+                  safeCopyText(selectionFull);
+                } else if (!contents.isDestroyed()) {
+                  contents.copy();
+                }
+              },
+            }
+          : null,
+        isEditable
+          ? {
+              label: 'Paste',
+              accelerator: 'CmdOrCtrl+V',
+              registerAccelerator: false,
+              enabled: Boolean((params.editFlags && params.editFlags.canPaste) || hasClipboard),
+              click: () => {
+                if (!contents.isDestroyed()) contents.paste();
+              },
+            }
+          : null,
+        isEditable
+          ? {
+              label: 'Paste as plain text',
+              accelerator: 'CmdOrCtrl+Shift+V',
+              registerAccelerator: false,
+              enabled: Boolean((params.editFlags && params.editFlags.canPaste) || hasClipboard),
+              click: () => {
+                if (!contents.isDestroyed()) contents.pasteAndMatchStyle();
+              },
+            }
+          : null,
+        isEditable
+          ? {
+              label: 'Select all',
+              accelerator: 'CmdOrCtrl+A',
+              registerAccelerator: false,
+              click: () => {
+                if (!contents.isDestroyed()) contents.selectAll();
+              },
+            }
+          : null,
+        hasSelection
+          ? {
+              label: `Search Google for "${shortSel}"`,
+              click: () => openTab('https://www.google.com/search?q=' + encodeURIComponent(selectionTrimmed)),
+            }
+          : null,
+      ]);
+    }
+
+    // Navigation
+    addSection([
+      {
+        label: 'Back',
+        enabled: Boolean(canGoBack),
+        click: () => {
+          if (contents.isDestroyed()) return;
+          if (contents.navigationHistory) contents.navigationHistory.goBack();
+          else contents.goBack();
+        },
+      },
+      {
+        label: 'Forward',
+        enabled: Boolean(canGoForward),
+        click: () => {
+          if (contents.isDestroyed()) return;
+          if (contents.navigationHistory) contents.navigationHistory.goForward();
+          else contents.goForward();
+        },
+      },
+      {
+        label: 'Reload',
+        click: () => {
+          if (!contents.isDestroyed()) contents.reload();
+        },
+      },
+    ]);
+
+    // Page actions
+    addSection([
+      {
+        label: 'Save page as...',
+        click: async () => {
+          if (contents.isDestroyed()) return;
+          const rawTitle = (contents.getTitle() || 'page').replace(/[<>:"/\\|?*]/g, '_').trim().slice(0, 80) || 'page';
+          const saveOpts = {
+            defaultPath: path.join(app.getPath('downloads'), rawTitle + '.html'),
+            filters: [
+              { name: 'Webpage, Complete', extensions: ['html', 'htm'] },
+              { name: 'All Files', extensions: ['*'] },
+            ],
+          };
+          const result = !ownerWin.isDestroyed()
+            ? await dialog.showSaveDialog(ownerWin, saveOpts)
+            : await dialog.showSaveDialog(saveOpts);
+          if (!result.canceled && result.filePath && !contents.isDestroyed()) {
+            try {
+              await contents.savePage(result.filePath, 'HTMLComplete');
+            } catch {
+              // ignore save errors
+            }
+          }
+        },
+      },
+      {
+        label: 'Print...',
+        click: () => {
+          if (!contents.isDestroyed()) contents.print({});
+        },
+      },
+      {
+        label: 'Save screenshot as PNG...',
+        click: async () => {
+          if (contents.isDestroyed()) return;
+          try {
+            const image = await contents.capturePage();
+            if (!image || image.isEmpty()) return;
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            const saveDir = downloadSettings && isExistingDir(downloadSettings.defaultDir)
+              ? downloadSettings.defaultDir
+              : app.getPath('downloads');
+            const saveOpts = {
+              defaultPath: path.join(saveDir, 'peak-screenshot-' + stamp + '.png'),
+              filters: [{ name: 'PNG Image', extensions: ['png'] }],
+            };
+            const result = !ownerWin.isDestroyed()
+              ? await dialog.showSaveDialog(ownerWin, saveOpts)
+              : await dialog.showSaveDialog(saveOpts);
+            if (!result.canceled && result.filePath) {
+              fs.writeFileSync(result.filePath, image.toPNG());
+            }
+          } catch {
+            // ignore screenshot errors
+          }
+        },
+      },
+    ]);
+
+    // Developer tools
+    addSection([
+      pageURL
+        ? {
+            label: 'View page source',
+            click: () => {
+              let parsed;
+              try {
+                parsed = new URL(pageURL);
+                if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+              } catch {
+                return;
+              }
+              const sourceWin = new BrowserWindow({
+                width: 1000,
+                height: 740,
+                title: 'Source - ' + parsed.hostname,
+                autoHideMenuBar: true,
+                webPreferences: {
+                  nodeIntegration: false,
+                  contextIsolation: true,
+                  sandbox: true,
+                },
+              });
+              void sourceWin.loadURL('view-source:' + parsed.toString());
+            },
+          }
+        : null,
+      {
+        label: 'Inspect',
+        click: () => {
+          if (!contents.isDestroyed()) contents.inspectElement(Number(params.x) || 0, Number(params.y) || 0);
+        },
+      },
+    ]);
+
+    Menu.buildFromTemplate(template).popup({ window: ownerWin });
   });
 });
 

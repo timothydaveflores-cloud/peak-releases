@@ -13,3 +13,8 @@
 - Remove or archive floresops-index.html.bak and commit/verify 4.5.0 changes in electron/main.cjs, src/App.tsx, src/components/BrowserChrome.tsx, and src/components/pages/NewTabPage.tsx.
 - Grep src/ and electron/ for 4.4.2 / changelog fallbacks and verify gh release view --repo timothydaveflores-cloud/peak-releases returns 4.5.0.
 - Reinstall/relaunch the 4.5.0 build and confirm "What's New" updates.
+
+## 4.6.1 Release Prep
+- Native Windows copy/paste fixes in electron/main.cjs and src/components/PageContextMenu.tsx.
+- AboutPage.tsx reads version dynamically from __APP_VERSION__ and updater IPC status.
+- Pending: build installer, publish 4.6.1 to timothydaveflores-cloud/peak-releases, and verify auto-update + What's New.

@@ -474,8 +474,7 @@ export default function App() {
 
   // UI transient states
   const [socialsOpen, setSocialsOpen] = useState(false);
-  const [splitViewOpen, setSplitViewOpen] = useState(false);
-  const [splitUrl, setSplitUrl] = useState('peak://bookmarks');
+  const [splitPair, setSplitPair] = useState<{ left: string; right: string } | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [tabReloadKeys, setTabReloadKeys] = useState<Record<string, number>>({});
@@ -752,6 +751,10 @@ export default function App() {
   const currentActiveTabId = isPrivate ? activePrivateTabId : activeProfile.activeTabId;
   const activeTab =
     currentTabs.find((t) => t.id === currentActiveTabId) ?? currentTabs[0] ?? createNewTab();
+  const splitLeft = currentTabs.find((t) => t.id === splitPair?.left);
+  const splitRight = currentTabs.find((t) => t.id === splitPair?.right);
+  const activeSplit = splitLeft && splitRight ? splitPair : null;
+  const splitViewOpen = activeSplit?.left === activeTab.id;
   const activeDomainKey = isInternalUrl(activeTab.url)
     ? ''
     : extractDomain(activeTab.url).toLowerCase();
@@ -1493,11 +1496,34 @@ export default function App() {
       const rightTab = currentTabs.find((t) => t.id === rightTabId);
       if (!rightTab) return;
       handleSelectTab(leftTabId);
-      setSplitUrl(rightTab.url);
-      setSplitViewOpen(true);
+      setSplitPair({ left: leftTabId, right: rightTabId });
     },
     [currentTabs, handleSelectTab]
   );
+
+  // The right-hand tab lives inside the combined tab: selecting it shows the pair.
+  useEffect(() => {
+    if (activeSplit && activeTab.id === activeSplit.right) handleSelectTab(activeSplit.left);
+  }, [activeSplit, activeTab.id, handleSelectTab]);
+
+  const toggleSplit = () => {
+    if (activeSplit) {
+      setSplitPair(null);
+      return;
+    }
+    const other = currentTabs.find((t) => t.id !== activeTab.id);
+    if (other) setSplitPair({ left: activeTab.id, right: other.id });
+  };
+
+  const handleSplitUrlChange = (url: string) => {
+    if (!splitRight) return;
+    const apply = (tabs: BrowserTab[]) =>
+      tabs.map((t) =>
+        t.id === splitRight.id ? { ...t, url, title: resolveTabTitle(url) } : t
+      );
+    if (isPrivate) setPrivateTabs(apply);
+    else updateCurrentProfile((p) => ({ ...p, tabs: apply(p.tabs) }));
+  };
 
   const handleSleepAllIdle = useCallback(() => {
     const now = Date.now();
@@ -1873,7 +1899,7 @@ export default function App() {
             tabLayout: activeProfile.theme.tabLayout === 'vertical' ? 'horizontal' : 'vertical',
           }),
       },
-      { id: 'a-split', group: 'Actions', label: 'Toggle split view', run: () => setSplitViewOpen((v) => !v) },
+      { id: 'a-split', group: 'Actions', label: 'Toggle split view', run: toggleSplit },
     ];
     for (const p of INTERNAL_PAGES) {
       items.push({ id: `p-${p.url}`, group: 'Pages', label: p.title, hint: p.subtitle, run: () => handleOpenInternalPage(p.url) });
@@ -2534,10 +2560,9 @@ export default function App() {
   };
 
   const handleSwapSplit = () => {
-    const prevMain = activeTab.url;
-    const prevSplit = splitUrl;
-    handleNavigate(prevSplit);
-    setSplitUrl(prevMain);
+    if (!activeSplit) return;
+    setSplitPair({ left: activeSplit.right, right: activeSplit.left });
+    handleSelectTab(activeSplit.right);
   };
 
   const handleImportProfileBackup = (data: Record<ProfileId, ProfileState>) => {
@@ -2918,7 +2943,9 @@ export default function App() {
       onOpenUpdates={() => handleOpenInternalPage('peak://updates')}
       activeDownloadCount={downloads.filter((d) => d.state === 'progressing').length}
       splitViewOpen={splitViewOpen}
-      onToggleSplitView={() => setSplitViewOpen((v) => !v)}
+      splitPair={activeSplit}
+      onUnsplit={() => setSplitPair(null)}
+      onToggleSplitView={toggleSplit}
     >
       <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         <div className="flex-1 min-w-0 min-h-0 flex flex-col lg:flex-row overflow-hidden">
@@ -2926,15 +2953,19 @@ export default function App() {
             {renderActiveViewport()}
           </main>
 
-          {splitViewOpen && (
-            <SplitViewPane
-              url={splitUrl}
-              partition={activePartition}
-              onChangeUrl={setSplitUrl}
-              onSwap={handleSwapSplit}
-              onClose={() => setSplitViewOpen(false)}
-              renderInternal={renderInternalPageByUrl}
-            />
+          {activeSplit && splitRight && (
+            // Stays mounted while hidden so the right side does not reload.
+            <div className={splitViewOpen ? 'contents' : 'hidden'}>
+              <SplitViewPane
+                key={splitRight.id}
+                url={splitRight.url}
+                partition={activePartition}
+                onChangeUrl={handleSplitUrlChange}
+                onSwap={handleSwapSplit}
+                onClose={() => setSplitPair(null)}
+                renderInternal={renderInternalPageByUrl}
+              />
+            </div>
           )}
         </div>
 

@@ -733,7 +733,7 @@ export function SocialsDrawer({
                           onClick={() => persistPresets(scriptPresets.filter((x) => x.id !== pr.id))}
                           className="px-1.5 py-0.5 text-[9px] text-[var(--vesper-text-muted)] hover:text-red-400 border-l border-[var(--vesper-border)] cursor-pointer"
                         >
-                          Ã—
+                          ×
                         </button>
                       </div>
                     ))}

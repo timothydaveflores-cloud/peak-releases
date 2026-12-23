@@ -139,6 +139,8 @@ interface BrowserChromeProps {
   activeDownloadCount?: number;
   onStartTour: () => void;
   splitViewOpen: boolean;
+  splitPair?: { left: string; right: string } | null;
+  onUnsplit?: () => void;
   onToggleSplitView: () => void;
   children: React.ReactNode;
 }
@@ -226,6 +228,8 @@ export function BrowserChrome({
   activeDownloadCount = 0,
   onStartTour,
   splitViewOpen,
+  splitPair,
+  onUnsplit,
   onToggleSplitView,
   children,
 }: BrowserChromeProps) {
@@ -505,6 +509,9 @@ export function BrowserChrome({
   };
 
   const renderTabButton = (tab: BrowserTab, vertical: boolean) => {
+    if (tab.id === splitPair?.right) return null;
+    const partner =
+      tab.id === splitPair?.left ? tabs.find((t) => t.id === splitPair?.right) : undefined;
     const active = tab.id === activeTab.id;
     const isSleeping = Boolean(tab.sleeping && !active);
     const isKeptAwake = Boolean(tab.keepAwake && !isInternalUrl(tab.url));
@@ -636,6 +643,7 @@ export function BrowserChrome({
         ) : null}
         <span className="truncate text-xs flex-1">
           {tab.title || getTabDomainLabel(tab.url)}
+          {partner ? ` | ${partner.title || getTabDomainLabel(partner.url)}` : ''}
         </span>
         {(tab.audible || tab.muted) && onToggleTabMute && (
           <button
@@ -1488,7 +1496,7 @@ export function BrowserChrome({
                         className="w-full px-2 py-1.5 rounded-[var(--vesper-radius-sm)] hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
                       >
                         <Camera className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                        Save screenshot (PNG)â€¦
+                        Save screenshot (PNG)…
                       </button>
                     </>
                   )}
@@ -2150,10 +2158,10 @@ export function BrowserChrome({
                 >
                   <span className="flex items-center gap-2">
                     <Columns2 className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
-                    Split view withâ€¦
+                    Split view with…
                   </span>
                   <span className="text-[10px] text-[var(--vesper-text-subtle)]">
-                    {splitPickerOpen ? 'â–¾' : 'â–¸'}
+                    {splitPickerOpen ? '▾' : '▸'}
                   </span>
                 </button>
                 {splitPickerOpen && otherTabs.length > 0 && (
@@ -2180,11 +2188,11 @@ export function BrowserChrome({
               </div>
             )}
 
-            {splitViewOpen && (
+            {splitPair?.left === targetTab.id && (
               <button
                 type="button"
                 onClick={() => {
-                  onToggleSplitView();
+                  onUnsplit?.();
                   setTabMenu(null);
                   setSplitPickerOpen(false);
                 }}
@@ -2298,7 +2306,7 @@ export function BrowserChrome({
                         : 'border-[var(--vesper-border-strong)] text-[var(--vesper-text-subtle)]'
                     }`}
                   >
-                    Ã—
+                    ×
                   </button>
                   {(['work', 'media', 'shopping', 'social'] as TabGroupId[]).map((gid) => (
                     <button

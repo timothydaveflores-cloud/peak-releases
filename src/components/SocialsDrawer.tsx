@@ -36,6 +36,8 @@ interface SocialsDrawerProps {
   onAddNote?: (note: Omit<SocialStatusNote, 'id' | 'timestamp'>) => void;
   onDeleteNote?: (id: string) => void;
   onOpenInTab: (url: string, title?: string) => void;
+  panelOverride?: { url: string; title?: string } | null;
+  onClearPanelOverride?: () => void;
 }
 
 const MOBILE_SOCIAL_URLS: Partial<Record<SocialPlatformId, string>> = {
@@ -102,6 +104,8 @@ export function SocialsDrawer({
   onAddNote,
   onDeleteNote,
   onOpenInTab,
+  panelOverride = null,
+  onClearPanelOverride,
 }: SocialsDrawerProps) {
   const isElectron =
     typeof window !== 'undefined' && Boolean(window.peakDesktop?.isElectron);
@@ -130,6 +134,12 @@ export function SocialsDrawer({
     return () => window.clearInterval(id);
   }, [liveAccount]);
   const webviewRef = React.useRef<any>(null);
+  React.useEffect(() => {
+    if (panelOverride) {
+      setLiveAccount(null);
+      setDrawerTab('platforms');
+    }
+  }, [panelOverride]);
   const [editingId, setEditingId] = useState<SocialPlatformId | null>(null);
   const [handleDraft, setHandleDraft] = useState('');
   // PEAK_SOCIALS_OPS_UPGRADE
@@ -319,10 +329,10 @@ export function SocialsDrawer({
   const containerClasses = floating
     ? `${
         isRail ? 'w-[68px] h-[660px]' : isExpanded ? 'w-[760px] h-[720px]' : 'w-[420px] h-[660px]'
-      } fixed bottom-4 right-4 z-40 max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] shadow-2xl transition-all duration-150`
+      } fixed bottom-4 right-4 z-40 max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] shadow-2xl transition-all duration-200 ease-out`
     : `${
         isRail ? 'w-[68px]' : isExpanded ? 'w-full md:w-[680px] xl:w-[820px]' : 'w-full sm:w-[416px]'
-      } shrink-0 border-l border-[var(--vesper-border)] h-full transition-all duration-150`;
+      } shrink-0 border-l border-[var(--vesper-border)] h-full transition-all duration-200 ease-out`;
 
   return (
     <aside
@@ -366,6 +376,7 @@ export function SocialsDrawer({
                   type="button"
                   title={acc.name}
                   onClick={() => {
+                    onClearPanelOverride?.();
                     setLiveAccount(acc);
                     setPanelSize('mini');
                   }}
@@ -410,39 +421,48 @@ export function SocialsDrawer({
 {/* Header */}
       <div className="px-4 py-2.5 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2 bg-[var(--vesper-chrome)] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          {liveAccount && (
-            <button
-              type="button"
-              onClick={() => setLiveAccount(null)}
-              aria-label="Back to platforms"
-              className="p-1 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
-          )}
-          <div className="min-w-0">
-            <h2 className="font-display font-semibold text-sm leading-tight truncate">
-              {liveAccount ? `${liveAccount.name} Mini View` : 'Web Panels'}
-            </h2>
-            <p className="text-[11px] text-[var(--vesper-text-muted)] mt-0.5 tabular-nums truncate">
-              {liveAccount
-                ? 'Live site · sign in & post directly'
-                : `${connectedAccounts.length} of ${accounts.length} saved${isPrivate ? ' · Private' : ''}`}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-center gap-1 shrink-0">
-          {liveAccount && (
+          {(liveAccount || panelOverride) && (
             <>
-              
               <button
                 type="button"
-                onClick={() => onOpenInTab(liveAccount.profileUrl, liveAccount.name)}
-                title={`Open ${liveAccount.name} in new tab`}
-                className="p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-accent)] cursor-pointer"
+                onClick={() => {
+                  if (liveAccount) {
+                    onOpenInTab(liveAccount.profileUrl, liveAccount.name);
+                  } else if (panelOverride) {
+                    const target = panelOverride;
+                    onClearPanelOverride?.();
+                    onOpenInTab(target.url, target.title);
+                  }
+                }}
+                title={panelOverride ? 'Return to tab' : `Open ${liveAccount?.name} in new tab`}
+                aria-label={panelOverride ? 'Return to tab' : 'Open in new tab'}
+                className="px-2 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] font-medium text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-accent)] transition-colors cursor-pointer flex items-center gap-1"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
+                {panelOverride && <span>Tab</span>}
               </button>
+              {panelOverride && !liveAccount && (
+                <button
+                  type="button"
+                  onClick={() => { setLiveAccount(null); onClearPanelOverride?.(); }}
+                  title="Back to socials list"
+                  aria-label="Back to socials list"
+                  className="px-1.5 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
+                >
+                  Socials
+                </button>
+              )}
+              {panelOverride && !liveAccount && (
+                <button
+                  type="button"
+                  onClick={() => onClearPanelOverride?.()}
+                  title="Close panel override"
+                  aria-label="Close panel override"
+                  className="px-1.5 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
             </>
           )}
           <button
@@ -475,7 +495,7 @@ export function SocialsDrawer({
       </div>
 
       {/* Mode Switcher when not inside a live mini view */}
-      {!liveAccount && (
+      {!(liveAccount || panelOverride) && (
         <div className="px-3 py-2 border-b border-[var(--vesper-border)] bg-[var(--vesper-canvas)] shrink-0">
           <div className="grid grid-cols-2 gap-1 p-0.5 rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-chrome)] border border-[var(--vesper-border)]">
             <button
@@ -495,8 +515,8 @@ export function SocialsDrawer({
       )}
 
       {/* LIVE EMBEDDED SOCIAL MINI-BROWSER (Peak Desktop) */}
-      {liveAccount && isElectron ? (
-        <div className={`${liveAccount ? "shrink-0" : "flex-1 min-h-0"} flex flex-col bg-[var(--vesper-surface)]`}>
+      {(liveAccount || panelOverride) && isElectron ? (
+        <div className={`${(liveAccount || panelOverride) ? "shrink-0" : "flex-1 min-h-0"} flex flex-col bg-[var(--vesper-surface)]`}>
           {copiedNotice && (
             <div className="px-3 py-1.5 bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] text-[11px] font-medium border-b border-[var(--vesper-border)] shrink-0">
               {copiedNotice}
@@ -505,7 +525,7 @@ export function SocialsDrawer({
           {/* Live webview hoisted below to preserve playback in Rail */}
         </div>
       ) : (
-        <div className={liveAccount ? "hidden" : "flex-1 overflow-y-auto vesper-scroll"}>
+        <div className={(liveAccount || panelOverride) ? "hidden" : "flex-1 overflow-y-auto vesper-scroll"}>
           {drawerTab === 'platforms' ? (
             <div className="p-4 space-y-3">
               <p className="text-[11px] text-[var(--vesper-text-muted)] leading-relaxed">
@@ -1013,10 +1033,10 @@ export function SocialsDrawer({
       )}
         </>
       )}
-{liveAccount && (
-  <div className={isRail ? 'fixed -left-[9999px] top-0 w-[380px] h-[640px] opacity-0 pointer-events-none' : 'flex-1 flex flex-col min-h-0'}>
+{(liveAccount || panelOverride) && (
+  <div className={isRail ? 'fixed -left-[9999px] top-0 w-[380px] h-[640px] opacity-0 pointer-events-none transition-opacity duration-200 ease-out' : 'flex-1 flex flex-col min-h-0 transition-opacity duration-200 ease-out'}>
     {React.createElement('webview', {
-            key: `social-${partition}-${liveAccount.id}`,
+            key: liveAccount ? `social-${partition}-${liveAccount.id}` : `panel-${partition}-${panelOverride?.url}`,
             ref: (el: any) => {
               webviewRef.current = el;
               if (el && !el.__peakMediaBound) {
@@ -1025,10 +1045,9 @@ export function SocialsDrawer({
                 el.addEventListener('media-paused', () => setIsMediaPlaying(false));
               }
             },
-            src:
-              miniMode === 'mobile'
-                ? MOBILE_SOCIAL_URLS[liveAccount.id] ?? liveAccount.baseUrl
-                : liveAccount.baseUrl,
+            src: liveAccount
+              ? (miniMode === 'mobile' ? MOBILE_SOCIAL_URLS[liveAccount.id] ?? liveAccount.baseUrl : liveAccount.baseUrl)
+              : panelOverride?.url,
             useragent: undefined,
             partition,
             allowpopups: 'true',

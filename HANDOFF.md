@@ -18,3 +18,27 @@
 - Native Windows copy/paste fixes in electron/main.cjs and src/components/PageContextMenu.tsx.
 - AboutPage.tsx reads version dynamically from __APP_VERSION__ and updater IPC status.
 - Pending: build installer, publish 4.6.1 to timothydaveflores-cloud/peak-releases, and verify auto-update + What's New.
+
+commands we run cd C:\projects\peak-browser; Get-Process Peak,electron -ErrorAction SilentlyContinue | Stop-Process -Force; npm run lint; npm run build; npx electron . --log-level=3
+
+Current Handoff & State
+Main tab -> Web Panel: Working. Sending Slack to the Web Panel sets panelOverride, opens SocialsDrawer, and defers closing the source tab so the main view hands off to a neighbor tab.
+
+Drawer header & actions: Working. Tab (return to tab), Socials (return to launcher), and Clear (dismiss override) are present, and the earlier gray/black flex-spacer gap above the <webview> is resolved.
+
+Return to tab -> Web Panel -> Mini/Expand/Rail: Working as long as you stay in the override flow.
+
+The Bug
+Clicking the Slack icon while in Rail mode triggers the launcher path that clears panelOverride and sets liveAccount to the platform's baseUrl (Slack's workspace picker / "Welcome back" screen) instead of keeping the active channel session.
+
+The Fix
+In src\components\SocialsDrawer.tsx (around the Rail platform-icon onClick handler), check if panelOverride?.url already matches the clicked account (for example, same host or Slack URL).
+
+If it matches, keep panelOverride intact and only switch panelSize back to 'mini'; only call onClearPanelOverride?.() when switching to a different platform or URL.
+
+What We're Doing Next
+Inspect lines 365–385 of src\components\SocialsDrawer.tsx with your command to confirm the exact onClick guard.
+
+Patch that Rail click handler so Slack stays on the active channel when expanding back out of Rail.
+
+Re-run npx tsc --noEmit and your build/launch loop, then verify Rail -> Slack icon -> Mini.

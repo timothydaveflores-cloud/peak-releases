@@ -131,6 +131,7 @@ interface BrowserChromeProps {
   onSleepAllIdle: () => void;
   onWakeAllTabs?: () => void;
   onToggleSocials: () => void;
+  onSendToWebPanel?: (url: string, title?: string) => void;
   onToggleTabLayout: () => void;
   onToggleSimpleMode: () => void;
   onOpenDownloads?: () => void;
@@ -220,6 +221,7 @@ export function BrowserChrome({
   onSleepAllIdle,
   onWakeAllTabs,
   onToggleSocials,
+  onSendToWebPanel,
   onToggleTabLayout,
   onToggleSimpleMode,
   onOpenDownloads,
@@ -2346,6 +2348,20 @@ export function BrowserChrome({
                 <span className="text-[10px] font-mono text-[var(--vesper-text-subtle)]">
                   Ctrl+Shift+T
                 </span>
+              </button>
+            )}
+
+            {onSendToWebPanel && targetTab.url && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSendToWebPanel(targetTab.url, targetTab.title);
+                  setTabMenu(null);
+                }}
+                className="w-full px-3 py-1.5 hover:bg-[var(--vesper-surface-hover)] flex items-center gap-2 text-left cursor-pointer"
+              >
+                <PanelLeft className="w-3.5 h-3.5 text-[var(--vesper-text-muted)]" />
+                Send to Web Panel
               </button>
             )}
 

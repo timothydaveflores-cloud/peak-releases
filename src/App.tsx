@@ -474,6 +474,7 @@ export default function App() {
 
   // UI transient states
   const [socialsOpen, setSocialsOpen] = useState(false);
+  const [panelOverride, setPanelOverride] = useState<{ url: string; title?: string } | null>(null);
   const [splitPair, setSplitPair] = useState<{ left: string; right: string } | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
@@ -2926,6 +2927,12 @@ export default function App() {
       onSleepAllIdle={handleSleepAllIdle}
       onWakeAllTabs={handleWakeAllTabs}
       onToggleSocials={() => setSocialsOpen((v) => !v)}
+      onSendToWebPanel={(url, title) => {
+        setPanelOverride({ url, title });
+        setSocialsOpen(true);
+        const tabToClose = currentTabs.find((t) => t.url === url) ?? activeTab;
+        if (tabToClose?.id) handleCloseTab(tabToClose.id);
+      }}
       onToggleTabLayout={() =>
         handleUpdateTheme({
           tabLayout: activeProfile.theme.tabLayout === 'vertical' ? 'horizontal' : 'vertical',
@@ -3028,6 +3035,8 @@ export default function App() {
                 activeTabTitle={activeTab.title}
                 activeTabUrl={activeTab.url}
                 onRunBookmarklet={(code) => runBookmarkletInActiveTab(code)}
+        panelOverride={panelOverride}
+        onClearPanelOverride={() => setPanelOverride(null)}
       />
 
       <TourOverlay

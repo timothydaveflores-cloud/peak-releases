@@ -42,3 +42,8 @@ Inspect lines 365–385 of src\components\SocialsDrawer.tsx with your command to
 Patch that Rail click handler so Slack stays on the active channel when expanding back out of Rail.
 
 Re-run npx tsc --noEmit and your build/launch loop, then verify Rail -> Slack icon -> Mini.
+## 4.6.3 Release & Status
+- Version bumped to 4.6.3 (4.6.2 skipped for public release); backup zip created in C:\projects.
+- Includes Web Panel tab-to-panel handoff, SocialsDrawer header controls, sticky Slack URL ref, and explicit Switch action.
+- Known issue: Clicking the Slack icon while in Rail mode can still redirect to Slack's workspace picker.
+- Release artifacts: Windows installer built via npm run desktop:build and published to GitHub Release v4.6.3.

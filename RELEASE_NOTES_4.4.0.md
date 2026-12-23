@@ -1,4 +1,4 @@
-# Peak v4.4.0
+# Peak 4.4.0
 
 ## Handoff & Media Controls
 - Preserved live `<webview>` playback across **Rail**, **Mini**, and **Expand** transitions in `SocialsDrawer.tsx`.

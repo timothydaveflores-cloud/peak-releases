@@ -551,6 +551,7 @@ const AUTH_POPUP_HOSTS = [
   'appleid.apple.com',
   'facebook.com',
   'github.com',
+  'slack.com',
   'auth0.com',
 ];
 

@@ -113,9 +113,23 @@ export function SocialsDrawer({
 
   const [drawerTab, setDrawerTab] = useState<'platforms' | 'drafts'>('platforms');
   const [liveAccount, setLiveAccount] = useState<SocialAccount | null>(null);
-  const [miniMode, setMiniMode] = useState<'mobile' | 'desktop'>('mobile');
+  const [miniMode, setMiniMode] = useState<'mobile' | 'desktop'>('desktop');
   const [selectedPlatform, setSelectedPlatform] = useState<'all' | SocialPlatformId>('all');
   const [floating, setFloating] = useState(false);
+  const [isMediaPlaying, setIsMediaPlaying] = useState(false);
+  React.useEffect(() => {
+    if (!liveAccount) { setIsMediaPlaying(false); return; }
+    const id = window.setInterval(() => {
+      try {
+        const el = webviewRef.current as any;
+        if (el && typeof el.isCurrentlyAudible === "function") {
+          setIsMediaPlaying(Boolean(el.isCurrentlyAudible()));
+        }
+      } catch {}
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [liveAccount]);
+  const webviewRef = React.useRef<any>(null);
   const [editingId, setEditingId] = useState<SocialPlatformId | null>(null);
   const [handleDraft, setHandleDraft] = useState('');
   // PEAK_SOCIALS_OPS_UPGRADE
@@ -199,6 +213,7 @@ export function SocialsDrawer({
 
   const filteredNotes: SocialStatusNote[] = [];
 
+  const [panelSize, setPanelSize] = useState<'rail' | 'mini' | 'expanded'>('mini');
   if (!open) return null;
 
   const startConnect = (account: SocialAccount) => {
@@ -299,22 +314,100 @@ export function SocialsDrawer({
   };
 
   const isWideMini = Boolean(liveAccount && miniMode === 'desktop');
+  const isRail = panelSize === 'rail';
+  const isExpanded = !isRail && panelSize === 'expanded';
   const containerClasses = floating
     ? `${
-        isWideMini ? 'w-[720px] h-[680px]' : 'w-[420px] h-[660px]'
+        isRail ? 'w-[68px] h-[660px]' : isExpanded ? 'w-[760px] h-[720px]' : 'w-[420px] h-[660px]'
       } fixed bottom-4 right-4 z-40 max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] rounded-[var(--vesper-radius)] border border-[var(--vesper-border-strong)] shadow-2xl transition-all duration-150`
     : `${
-        isWideMini
-          ? 'w-full md:w-[640px] xl:w-[760px]'
-          : 'w-full sm:w-[416px]'
+        isRail ? 'w-[68px]' : isExpanded ? 'w-full md:w-[680px] xl:w-[820px]' : 'w-full sm:w-[416px]'
       } shrink-0 border-l border-[var(--vesper-border)] h-full transition-all duration-150`;
 
   return (
     <aside
       aria-label="Unified mini Web Panels status window"
-      className={`${containerClasses} flex flex-col bg-[var(--vesper-surface)] text-[var(--vesper-text)] overflow-hidden`}
+      className={`${containerClasses} min-w-0 flex flex-col bg-[var(--vesper-surface)] text-[var(--vesper-text)] overflow-hidden`}
     >
-      {/* Header */}
+      {isRail ? (
+        <div className="flex flex-col h-full py-1.5 px-1 bg-[var(--vesper-chrome)]">
+<div className="flex flex-col items-center gap-0.5 pb-1.5 mb-1.5 border-b border-[var(--vesper-border)] w-full shrink-0">
+  <button type="button" title="Restore Mini view" onClick={() => setPanelSize('mini')} className="w-full py-0.5 text-[10px] text-[var(--vesper-text)] border-b border-transparent hover:border-[var(--vesper-accent)] cursor-pointer transition-colors">Mini</button>
+  <button type="button" title="Expand panel" onClick={() => setPanelSize('expanded')} className="w-full py-0.5 text-[10px] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] border-b border-transparent hover:border-[var(--vesper-accent)] cursor-pointer transition-colors">Expand</button>
+  <button type="button" title="Close panels" onClick={onClose} className="w-full py-0.5 text-[10px] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] border-b border-transparent hover:border-[var(--vesper-text-muted)] cursor-pointer transition-colors">X</button>
+  {liveAccount && (
+  <button
+    type="button"
+    title={isMediaPlaying ? `Pause ${liveAccount.name}` : `Play ${liveAccount.name}`}
+    onClick={() => {
+      try {
+        const el = webviewRef.current as any;
+        if (!el || typeof el.executeJavaScript !== "function") return;
+        const script = isMediaPlaying
+          ? "document.querySelectorAll('video, audio').forEach(m => m.pause()); false;"
+          : "(() => { const m = document.querySelector('video, audio'); if (m) { m.play().catch(() => {}); return true; } return false; })();"
+        el.executeJavaScript(script).then((playing: boolean) => {
+          setIsMediaPlaying(Boolean(playing));
+        }).catch(() => {});
+      } catch {}
+    }}
+    className="mt-1 w-full py-0.5 px-1 rounded border border-[var(--vesper-border)] bg-[var(--vesper-surface)] hover:border-[var(--vesper-accent)] text-[10px] font-semibold text-[var(--vesper-text)] cursor-pointer"
+  >
+    {isMediaPlaying ? <span className="inline-flex items-center justify-center gap-0.5"><span className="w-[2px] h-2.5 bg-current rounded-[1px]" /><span className="w-[2px] h-2.5 bg-current rounded-[1px]" /></span> : <span className="inline-block w-0 h-0 border-y-[4px] border-y-transparent border-l-[7px] border-l-current ml-[1px]" aria-hidden="true" />}
+  </button>
+)}
+</div>
+<div className="flex flex-col items-center gap-1.5 flex-1 overflow-y-auto w-full">
+            {accounts.map((acc) => {
+              const active = liveAccount?.id === acc.id;
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  title={acc.name}
+                  onClick={() => {
+                    setLiveAccount(acc);
+                    setPanelSize('mini');
+                  }}
+                  className={`relative w-10 h-10 rounded-lg flex items-center justify-center border cursor-pointer shrink-0 ${
+                    active
+                      ? 'border-[var(--vesper-accent)] bg-[var(--vesper-surface-hover)] text-[var(--vesper-text)]'
+                      : 'border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)]'
+                  }`}
+                >
+                  {(() => {
+                    let host = '';
+                    try {
+                      host = new URL(acc.baseUrl || acc.profileUrl || '').hostname;
+                    } catch {}
+                    if (!host) return <PlatformGlyph id={acc.id} />;
+                    return (
+                      <img
+                        src={`https://www.google.com/s2/favicons?domain=${host}&sz=64`}
+                        alt={acc.name}
+                        className="w-5 h-5 rounded-sm object-contain"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                          const next = e.currentTarget.nextElementSibling as HTMLElement | null;
+                          if (next) next.style.display = 'inline-flex';
+                        }}
+                      />
+                    );
+                  })()}
+                  <span style={{ display: 'none' }} className="items-center justify-center">
+                    <PlatformGlyph id={acc.id} />
+                  </span>
+{active && isMediaPlaying && (
+  <span aria-label="Playing audio" title="Playing audio" className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[var(--vesper-accent)] ring-2 ring-[var(--vesper-chrome)]" />
+)}
+                </button>
+              );
+            })}
+          </div>
+</div>
+      ) : (
+        <>
+{/* Header */}
       <div className="px-4 py-2.5 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2 bg-[var(--vesper-chrome)] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {liveAccount && (
@@ -333,35 +426,15 @@ export function SocialsDrawer({
             </h2>
             <p className="text-[11px] text-[var(--vesper-text-muted)] mt-0.5 tabular-nums truncate">
               {liveAccount
-                ? 'Live site Â· sign in & post directly'
-                : `${connectedAccounts.length} of ${accounts.length} saved${isPrivate ? ' Â· Private' : ''}`}
+                ? 'Live site · sign in & post directly'
+                : `${connectedAccounts.length} of ${accounts.length} saved${isPrivate ? ' · Private' : ''}`}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
           {liveAccount && (
             <>
-              {isElectron && (
-                <button
-                  type="button"
-                  onClick={() => setMiniMode((m) => (m === 'mobile' ? 'desktop' : 'mobile'))}
-                  title={miniMode === 'mobile' ? 'Switch to wider Desktop view' : 'Switch to compact Mobile view'}
-                  aria-label="Toggle mobile or desktop mini view"
-                  className="px-2 py-1 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] text-[11px] font-medium text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] flex items-center gap-1 cursor-pointer"
-                >
-                  {miniMode === 'mobile' ? (
-                    <>
-                      <Smartphone className="w-3 h-3" />
-                      <span className="hidden sm:inline">Mobile</span>
-                    </>
-                  ) : (
-                    <>
-                      <Monitor className="w-3 h-3" />
-                      <span className="hidden sm:inline">Desktop</span>
-                    </>
-                  )}
-                </button>
-              )}
+              
               <button
                 type="button"
                 onClick={() => onOpenInTab(liveAccount.profileUrl, liveAccount.name)}
@@ -385,6 +458,11 @@ export function SocialsDrawer({
               <Maximize2 className="w-3.5 h-3.5" />
             )}
           </button>
+          <div className="flex items-center gap-0.5 mr-1">
+            <button type="button" onClick={() => setPanelSize('rail')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${isRail ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Rail</button>
+            <button type="button" onClick={() => setPanelSize('mini')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${panelSize === 'mini' ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Mini</button>
+            <button type="button" onClick={() => setPanelSize('expanded')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${panelSize === 'expanded' ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Expand</button>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -418,31 +496,21 @@ export function SocialsDrawer({
 
       {/* LIVE EMBEDDED SOCIAL MINI-BROWSER (Peak Desktop) */}
       {liveAccount && isElectron ? (
-        <div className="flex-1 min-h-0 flex flex-col bg-white">
+        <div className={`${liveAccount ? "shrink-0" : "flex-1 min-h-0"} flex flex-col bg-[var(--vesper-surface)]`}>
           {copiedNotice && (
             <div className="px-3 py-1.5 bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)] text-[11px] font-medium border-b border-[var(--vesper-border)] shrink-0">
               {copiedNotice}
             </div>
           )}
-          {React.createElement('webview', {
-            key: `social-${partition}-${liveAccount.id}-${miniMode}`,
-            src:
-              miniMode === 'mobile'
-                ? MOBILE_SOCIAL_URLS[liveAccount.id] ?? liveAccount.baseUrl
-                : liveAccount.baseUrl,
-            useragent: miniMode === 'mobile' ? MOBILE_UA : undefined,
-            partition,
-            allowpopups: 'true',
-            style: { width: '100%', height: '100%', flex: '1 1 auto' },
-          })}
+          {/* Live webview hoisted below to preserve playback in Rail */}
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto vesper-scroll">
+        <div className={liveAccount ? "hidden" : "flex-1 overflow-y-auto vesper-scroll"}>
           {drawerTab === 'platforms' ? (
             <div className="p-4 space-y-3">
               <p className="text-[11px] text-[var(--vesper-text-muted)] leading-relaxed">
                 {isElectron
-                  ? 'Click Mini view to sign in and post directly on Facebook, X, Instagram, or YouTube without leaving your current tabâ€”or Open tab to launch full size.'
+                  ? 'Click Mini view to sign in and post directly on Facebook, X, Instagram, or YouTube without leaving your current tab — or Open tab to launch full size.'
                   : 'Peak never asks for your social passwords. Open any platform in a new tab to sign in and post directly.'}
               </p>
 
@@ -472,9 +540,7 @@ export function SocialsDrawer({
                               )}
                             </p>
                             <p className="text-[11px] text-[var(--vesper-text-subtle)] mt-0.5 tabular-nums truncate">
-                              {acc.connected
-                                ? `Saved Â· ${formatRelativeTime(acc.lastCheckedAt)}`
-                                : 'Quick launcher'}
+                              {acc.connected ? `Active session · ${formatRelativeTime(acc.lastCheckedAt)}` : 'Quick launcher'}
                             </p>
                           </div>
                         </div>
@@ -508,13 +574,6 @@ export function SocialsDrawer({
                       </div>
 
                       <div className="mt-2 flex items-center justify-between text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => startConnect(acc)}
-                          className="text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-text)] cursor-pointer"
-                        >
-                          {acc.connected ? 'Edit handle' : 'Save handle'}
-                        </button>
                         {acc.connected && (
                           <div className="flex items-center gap-2">
                             <button
@@ -952,6 +1011,31 @@ export function SocialsDrawer({
           )}
         </div>
       )}
-    </aside>
+        </>
+      )}
+{liveAccount && (
+  <div className={isRail ? 'fixed -left-[9999px] top-0 w-[380px] h-[640px] opacity-0 pointer-events-none' : 'flex-1 flex flex-col min-h-0'}>
+    {React.createElement('webview', {
+            key: `social-${partition}-${liveAccount.id}`,
+            ref: (el: any) => {
+              webviewRef.current = el;
+              if (el && !el.__peakMediaBound) {
+                el.__peakMediaBound = true;
+                el.addEventListener('media-started-playing', () => setIsMediaPlaying(true));
+                el.addEventListener('media-paused', () => setIsMediaPlaying(false));
+              }
+            },
+            src:
+              miniMode === 'mobile'
+                ? MOBILE_SOCIAL_URLS[liveAccount.id] ?? liveAccount.baseUrl
+                : liveAccount.baseUrl,
+            useragent: undefined,
+            partition,
+            allowpopups: 'true',
+            style: { width: '100%', height: '100%', flex: '1 1 auto' },
+          })}
+  </div>
+)}
+</aside>
   );
 }

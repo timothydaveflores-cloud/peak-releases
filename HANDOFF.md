@@ -31,3 +31,14 @@
 
 ## Out of scope
 Code signing, MV3 extensions, Android `.apk`.
+
+## v4.3.1 Status (In Progress)
+- [x] Ctrl/Cmd+Click background tabs + bounded preload (cap 4 + warm pool).
+- [x] Bumped package.json to 4.3.1; AboutPage & GuidePage read dynamic version.
+- [ ] Verify desktop:build latest.yml is 4.3.1 and re-upload release assets to timothydaveflores-cloud/peak-releases.
+- [ ] Backup repo to C:\projects\peak-browser-backup (robocopy).
+- [ ] Manual: update C:\projects\peak-browser\floresops-index.html for floresops.com and redeploy to Cloudflare.
+- [ ] Backlog: native Slack inside Web Panel (stay in-panel on sign-in) + icon-rail collapse, mini, and expanded sizes.
+## v4.4.0 (2026-12-23) - Rail Media Handoff & Drawer Fixes
+- **Handoff & playback sync (`SocialsDrawer.tsx`):** Preserved live `<webview>` playback across Rail, Mini, and Expand; added Rail Play/Pause toggle (`video`/`audio`) synced with `media-started-playing` / `media-paused` and `isCurrentlyAudible()` polling; anchored the playing dot (`relative`).
+- **Bugs fixed:** Resolved `TS17015` / `TS17008` / `TS1005` JSX/fragment errors after hoisting `<webview>`; removed `bg-white` and `flex-1` scroll-wrapper height leak above YouTube in Mini/Expand; fixed middle-dot mojibake and replaced literal `\u25b6` with a CSS play triangle.

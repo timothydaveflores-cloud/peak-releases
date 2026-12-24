@@ -397,6 +397,63 @@ export function VaultPage({
     setNotice('Exported encrypted backup to peak-encrypted-vault.json.');
   };
 
+  const handleImportCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file || !unlockedItems) return;
+    setError(null);
+    setNotice(null);
+    try {
+      const text = (await file.text()).replace(/^\uFEFF/, '');
+      const rows: string[][] = [];
+      let row: string[] = [], cell = '', quoted = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (quoted) {
+          if (c !== '"') cell += c;
+          else if (text[i + 1] === '"') { cell += '"'; i++; }
+          else quoted = false;
+        } else if (c === '"') quoted = true;
+        else if (c === ',') { row.push(cell); cell = ''; }
+        else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+        else if (c !== '\r') cell += c;
+      }
+      if (cell || row.length) { row.push(cell); rows.push(row); }
+      const head = (rows.shift() || []).map((h) => h.trim().toLowerCase());
+      const col = (...names: string[]) => head.findIndex((h) => names.includes(h));
+      const iName = col('name', 'title'), iUrl = col('url', 'login_uri'), iUser = col('username', 'login_username'), iPass = col('password', 'login_password');
+      if (iPass < 0) throw new Error('No password column');
+      const keyOf = (u?: string, n?: string, p?: string) => JSON.stringify([u || '', n || '', p || '']);
+      const seen = new Set(unlockedItems.map((i) => keyOf(i.url, i.username, i.secret)));
+      const added: VaultItem[] = [];
+      for (const r of rows) {
+        const password = r[iPass];
+        if (!password) continue;
+        const rawUrl = (r[iUrl] || '').trim();
+        const link = /^https?:\/\//i.test(rawUrl) ? rawUrl : undefined;
+        const user = (r[iUser] || '').trim() || undefined;
+        const key = keyOf(link, user, password);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push({
+          id: `vault-${Date.now()}-${added.length}-${Math.random().toString(36).slice(2, 6)}`,
+          title: (r[iName] || '').trim() || rawUrl.replace(/^\w+:\/\//, '').split('/')[0] || 'Imported login',
+          category: 'Credential',
+          username: user,
+          secret: password,
+          url: link,
+          updatedAt: Date.now(),
+        });
+      }
+      if (added.length) await onUpdateItems([...added, ...unlockedItems]);
+      setNotice(`Imported ${added.length} logins, skipped ${rows.length - added.length}. Now delete the CSV file.`);
+    } catch {
+      setError('Import failed. Choose a passwords CSV exported from your browser.');
+    } finally {
+      input.value = '';
+    }
+  };
+
   const handleImportEncrypted = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -856,6 +913,10 @@ export function VaultPage({
                   {editingId ? 'Edit saved entry' : 'Add login or note'}
                 </h2>
                 <div className="flex items-center gap-2">
+                  <label className="px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-muted)] cursor-pointer">
+                    Import CSV
+                    <input type="file" accept=".csv" className="hidden" onChange={(e) => void handleImportCsv(e)} />
+                  </label>
                   <button
                     type="button"
                     onClick={() => setShowGenerator((v) => !v)}

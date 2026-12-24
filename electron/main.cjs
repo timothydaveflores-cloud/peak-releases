@@ -7,7 +7,7 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents, Notification } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents, Notification, components } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -457,6 +457,8 @@ const ALLOWED_BENIGN_PERMISSIONS = new Set([
   'fullscreen',
   'clipboard-sanitized-write',
   'pointerLock',
+  'protected-media-identifier',
+  'mediaKeySystem',
 ]);
 const AUTO_DENY_PERMISSIONS = new Set([
   'midiSysex',
@@ -819,7 +821,22 @@ function emitBlockedCount(partitionName) {
   }
 }
 
+const GOOGLE_LOGIN_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0';
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('did-start-navigation', (d) => {
+    if (!d.isMainFrame || d.isSameDocument) return;
+    const ua = d.url.startsWith('https://accounts.google.com/') ? GOOGLE_LOGIN_UA : wc.session.getUserAgent();
+    if (wc.getUserAgent() !== ua) wc.setUserAgent(ua);
+  });
+});
+
 function installShieldOnSession(targetSession, partitionName) {
+  targetSession.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (details, callback) => {
+    const h = details.requestHeaders;
+    for (const k of Object.keys(h)) if (/^(sec-ch-ua|user-agent$)/i.test(k)) delete h[k];
+    h['User-Agent'] = GOOGLE_LOGIN_UA;
+    callback({ requestHeaders: h });
+  });
   try {
     const cleanUa = getCleanChromeUserAgent(targetSession.getUserAgent());
     if (cleanUa) targetSession.setUserAgent(cleanUa);
@@ -1230,6 +1247,7 @@ function createMainWindow(startUrl, options = {}) {
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.sandbox = true;
+    webPreferences.plugins = true;
 
     const url = params.src || '';
     if (url && !/^https?:\/\//i.test(url) && url !== 'about:blank') {
@@ -2659,6 +2677,14 @@ ipcMain.handle('peak:install-update', () => {
 
   app.whenReady()
     .then(async () => {
+      try {
+        if (components && typeof components.whenReady === 'function') {
+          await components.whenReady();
+          try { console.log('[widevine] components ready:', components.status && components.status()); } catch {}
+        }
+      } catch (err) {
+        console.error('[widevine] components failed:', err);
+      }
       try {
         const cleanFallback = getCleanChromeUserAgent(app.userAgentFallback);
         if (cleanFallback) app.userAgentFallback = cleanFallback;

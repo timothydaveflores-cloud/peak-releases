@@ -49,5 +49,14 @@
       "owner": "timothydaveflores-cloud",
       "repo": "peak-releases"
     }
-  ]
+  ],
+  "electronVersion": "45.2.1+wvcus",
+  "electronDownload": {
+    "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
+  },
+  "npmRebuild": false,
+  "asarUnpack": [
+    "node_modules/better-sqlite3/**"
+  ],
+  "afterSign": "electron/afterSign.cjs"
 }

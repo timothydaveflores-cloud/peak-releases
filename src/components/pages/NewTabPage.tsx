@@ -97,6 +97,11 @@ export function NewTabPage({
   const [query, setQuery] = useState('');
   const [now, setNow] = useState(() => new Date());
   const [pageIndex, setPageIndex] = useState<0 | 1 | 2>(0);
+  const [widgetSize, setWidgetSize] = useState<'Compact' | 'Normal' | 'Large'>(() => {
+    const v = window.localStorage.getItem('peak_widget_size');
+    return v === 'Compact' || v === 'Large' ? v : 'Normal';
+  });
+  useEffect(() => { window.localStorage.setItem('peak_widget_size', widgetSize); }, [widgetSize]);
   const [recapNotes, setRecapNotes] = useState(() => {
     try {
       return window.localStorage.getItem(RECAP_NOTES_KEY) || '';
@@ -356,7 +361,13 @@ export function NewTabPage({
       >
         {/* PAGE 1: Existing Home */}
         <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
-          <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-9">
+          <div className="peak-polish relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-9">
+            <style>{`
+.peak-polish h1,.peak-polish h2{text-shadow:0 2px 12px rgba(0,0,0,.45)}
+.peak-polish p,.peak-polish span{text-shadow:0 1px 2px rgba(0,0,0,.3)}
+.peak-polish :is(div,section,form)[class*="bg-[var(--vesper-surface)]"]{background-image:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,0) 45%,rgba(0,0,0,.14));box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.08)}
+.peak-polish button[class*="bg-[var(--vesper-accent)]"]{background-image:linear-gradient(180deg,rgba(255,255,255,.25),rgba(255,255,255,0));box-shadow:0 3px 10px rgba(0,0,0,.3)}
+`}</style>
             <header className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <div className="rounded-[var(--vesper-radius)] bg-[var(--vesper-surface)]/82 backdrop-blur-md border border-[var(--vesper-border)]/80 px-4 py-2.5 inline-flex items-baseline gap-3">
@@ -626,7 +637,7 @@ export function NewTabPage({
 
         {/* PAGE 2: Widgets (Calendar + local to-dos) */}
         <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
-          <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6">
+          <div className="peak-polish relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6" style={{ zoom: { Compact: 1, Normal: 1.12, Large: 1.25 }[widgetSize] }}>
             <header className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vesper-accent)]">
@@ -636,6 +647,14 @@ export function NewTabPage({
                 <h2 className={'font-display font-semibold text-2xl ' + heroHeadingClass}>
                   {'Calendar, Tasks & Reminders'}
                 </h2>
+              </div>
+              <div className="ml-auto flex gap-1">
+                {(['Compact', 'Normal', 'Large'] as const).map((n) => (
+                  <button key={n} type="button" onClick={() => setWidgetSize(n)}
+                    className={'px-2.5 py-1.5 text-xs rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] ' + (widgetSize === n ? 'bg-[var(--vesper-accent)] text-black' : 'bg-[var(--vesper-surface)]/90 text-[var(--vesper-text)]')}>
+                    {n}
+                  </button>
+                ))}
               </div>
               <button
                 type="button"
@@ -763,7 +782,7 @@ export function NewTabPage({
 
         {/* PAGE 3: 2026 Recap (Local-first) */}
         <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
-          <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6">
+          <div className="peak-polish relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6">
             <header className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vesper-accent)]">

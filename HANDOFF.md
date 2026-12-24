@@ -1,3 +1,124 @@
+# HANDOFF: Peak Browser (FloresOps) ? v4.9.0 (Published)
+
+## How to help me
+- I'm a vibe coder with a weak memory. Give ONE small step per message and wait for confirmation. Never dump numbered lists.
+- Exact PowerShell commands and exact file paths only. Short, no fluff (limited free plan).
+- Patchers: use `@' ... '@ | node -` stdin. Never two clipboard items or `node -e`.
+- Never guess file contents; verify first. CRLF endings, UTF-8 no BOM.
+- Never overwrite HANDOFF.md with short notes without asking.
+- Kill Peak/Electron before builds: `Get-Process Peak,electron -ErrorAction SilentlyContinue | Stop-Process -Force`
+- Verify in the NEW build, not the installed app.
+
+## Commands I actually run
+```
+cd C:\projects\peak-browser
+Get-Process Peak,electron -ErrorAction SilentlyContinue | Stop-Process -Force
+npm run lint
+npm run build
+npx electron . --log-level=3
+```
+
+## Release flow
+```
+npm version X.Y.Z --no-git-tag-version
+robocopy "C:\projects\peak-browser" "C:\projects\peak-browser-backup" /MIR /XD node_modules dist release
+npm run desktop:build
+# verify release\latest.yml
+.\publish-release.ps1 -Version X.Y.Z
+gh release edit X.Y.Z --repo timothydaveflores-cloud/peak-releases --notes-file release\notes-X.Y.Z.md
+```
+- Site download button auto-serves latest: https://github.com/timothydaveflores-cloud/peak-releases/releases/latest/download/PeakBrowserSetup.exe (floresops.com needs no edit).
+
+## Current State ? 4.9.0 (published 2026-12-25)
+- 4.9.0 assets live: latest.yml, PeakBrowserSetup.exe, PeakBrowserSetup.exe.blockmap (not draft, not prerelease).
+- **Netflix / Widevine DRM:**
+  - Electron swapped to Castlabs fork: `github:castlabs/electron-releases#v45.2.1+wvcus` (package.json + electron-builder.json `electronVersion` / `electronDownload.mirror`).
+  - `main.cjs`: imports `components` from electron, awaits `components.whenReady()` inside `app.whenReady()`, allows `protected-media-identifier` + `mediaKeySystem` in `ALLOWED_BENIGN_PERMISSIONS`, sets `webPreferences.plugins = true` on attached webviews.
+  - VMP signing: `electron/afterSign.cjs` runs `python -m castlabs_evs.vmp sign-pkg <appOutDir>`. MUST stay in `afterSign` (not `afterPack` ? afterPack gets invalidated by later electron-builder exe edits ? Netflix E100).
+  - Castlabs EVS Python tool installed (`castlabs-evs`); account `floresops-peak` (email timothydaveflores@gmail.com). If token expires, run `python -m castlabs_evs.account reauth`. Signature valid ~1301 days.
+  - Native rebuild disabled: `electron-builder.json` has `npmRebuild: false` and `asarUnpack: ["node_modules/better-sqlite3/**"]` (no Visual Studio needed; better-sqlite3 is N-API prebuilt).
+- **Also included:**
+  - 4.7.1 Google sign-in fix (Firefox UA on accounts.google.com).
+  - 4.8.0 New Tab widget size switch + polish; manual Vault CSV import in VaultPage.tsx (not password auto-import ? still in progress).
+- Files touched 4.9.0: electron/main.cjs, electron/preload.cjs, electron-builder.json, electron/afterSign.cjs, .npmrc, package.json, src/components/pages/NewTabPage.tsx, src/components/pages/VaultPage.tsx, HANDOFF.md.
+- Backup: C:\projects\peak-browser-backup.
+
+## Open / Verify
+- Auto-update 4.8.0 ? 4.9.0 + What's New reads 4.9.0.
+- Vault password auto-import (DPAPI + Login Data SQLite) still in progress/not released.
+- Live 2nd-listener test for Share system audio still pending.
+- Backlog: real Recap stats, PDF viewer.
+
+
+# HANDOFF: Peak Browser - password import READY + Netflix DRM (new, not started)
+
+## State (2026-12-24, continuing from 4.8.0 published)
+- Password auto-import (like bookmark importer): FULLY CODED AND TESTED, but NOT YET APPLIED to the user's real project files. A combined patch script exists (one paste) that:
+  1. Creates electron/sqlite-lite.cjs - a hand-written, dependency-free SQLite reader (no better-sqlite3; that failed to compile, no Visual Studio Build Tools on this PC). This reader was validated against Node's own built-in SQLite on a 400+ row synthetic "Login Data"-shaped fixture, including long values that force SQLite overflow pages, and a real AES-256-GCM encrypt/decrypt round trip with random binary data (a parity bug was found and fixed during this testing - BLOB vs TEXT serial type detection).
+  2. Patches electron/main.cjs: adds getKnownBrowserPasswordFiles (Chrome/Edge/Brave paths), DPAPI key unwrap via a spawned PowerShell command (System.Security.Cryptography.ProtectedData), AES-256-GCM password decryption (Chromium v10/v11 format), and two new ipcMain handlers: peak:detect-browser-passwords, peak:read-browser-passwords. Also adds missing requires (spawnSync, crypto).
+  3. Patches electron/preload.cjs: exposes detectBrowserPasswords / readBrowserPasswords on the existing bridge object, mirroring the bookmark bridge calls.
+  4. Patches src/components/pages/VaultPage.tsx: adds "Import N from <Browser>" buttons next to the existing Import CSV button, calling the new IPC and reusing the same dedupe-by (url, username, secret) logic as the CSV importer.
+- All four pieces were syntax-checked (node --check / tsc --noEmit) against the user's actual uploaded files and ran cleanly from a clean copy. The ONE thing that could not be tested here: the real Windows DPAPI call and real Chrome/Edge/Brave "Login Data" files, since this sandbox has no Windows. Logic review is high-confidence but ask the user to test the actual import immediately after applying and report back.
+- better-sqlite3 was installed via npm (--legacy-peer-deps) but its native rebuild FAILED (no Visual Studio Build Tools) - this is fine, it is no longer used; user may "npm uninstall better-sqlite3" whenever, not urgent.
+- Separately noticed: the project already has an unrelated npm peer-dependency conflict (esbuild versions, vite@8.4.4 vs esbuild ^0.25.0) that forces --legacy-peer-deps on any future npm install. Not touched, just flagging.
+
+## NEW, not started: Netflix DRM ("Pardon the interruption", error M7701-1003)
+- Confirmed: no Widevine-related code exists anywhere in main.cjs. This is the known Electron limitation: the stock "electron" npm package ships WITHOUT Widevine CDM support (compile-time, not just missing files) because of Google's licensing.
+- User agreed to switch to @castlabs/electron-releases (a drop-in Electron fork built WITH Widevine support), which is the standard fix other Electron-based browsers use.
+- NOT YET STARTED. Before changing anything: need electron-builder.json from the user to check nothing in the existing release/signing/auto-update pipeline (electron-updater, code signing, NSIS config) breaks when swapping the electron devDependency. User explicitly asked to confirm existing features are unaffected first - do not skip this check.
+- Plan once electron-builder.json is seen:
+  1. Replace "electron" devDependency with "@castlabs/electron-releases" at a matching major/minor version to 45.8.2 if available (check castLabs' release list - may need web search, this sandbox has no internet in bash but Claude chat can web_search).
+  2. Add their widevine-fetch/install postinstall step per castLabs docs (web_search "castlabs electron-releases widevine install" for exact current command, their setup changes between versions).
+  3. Confirm electron-builder.json's "electronVersion" / dependency resolution still matches (it usually auto-detects from node_modules/electron's package.json either way).
+  4. Rebuild (npm run desktop:build) and have the user actually play something on Netflix, not just launch the app, before considering this done.
+  5. Only release as a new version after the user confirms Netflix works AND confirms nothing else broke (existing bookmarks, vault/password import above, Slack panel, reminders, etc. still work) - do a quick smoke pass down this file's older "Known limitations" / "Open / Verify" sections.
+
+# HANDOFF: Peak Browser - password auto-import (in progress, not released)
+
+## State (2026-12-24)
+- 4.8.0 published (widget sizes, gradients/shadows). VaultPage.tsx has a manual "Import CSV" button (tested, working, not yet released/built).
+- User wants one-click password import like the existing bookmark importer (electron/main.cjs: getKnownBrowserBookmarksFiles, readAndFlattenChromiumBookmarks, peak:detect-browser-bookmarks, peak:read-browser-bookmarks around line 1815-1910). No DPAPI/decryption code exists yet.
+
+## Why this is harder than bookmarks
+Chrome/Edge/Brave store passwords in an encrypted SQLite file "Login Data", keyed by an AES key stored in "Local State" that is itself encrypted with Windows DPAPI (CryptUnprotectData). This needs:
+1. A way to call Windows DPAPI CryptUnprotectData from Node. No native module is installed; options: (a) add a small native addon, (b) shell out to a short C#/PowerShell helper via System.Security.Cryptography.ProtectedData, (c) an npm package if the user allows installing one. Pick (b) first, it needs no new dependency.
+2. A way to read the SQLite "Login Data" file. No sqlite dependency is installed. Options: (a) add better-sqlite3 (native module, needs rebuild for Electron), (b) parse the (simple, fixed schema) file by hand, (c) copy the locked file first (Chrome holds a lock on it while running) then open it.
+3. Decrypt each password blob: v10/v11 prefixed values use AES-256-GCM with the key from Local State; older values use DPAPI directly per-row.
+
+## Plan, in order
+1. Confirm with user: OK to add "better-sqlite3" as a dependency (simplest, most reliable), vs hand-parsing. Default to better-sqlite3 unless told otherwise.
+2. electron/main.cjs: add getKnownBrowserPasswordFiles() (same three browsers, "Login Data" + "Local State" paths, mirroring getKnownBrowserBookmarksFiles).
+3. electron/main.cjs: add decryptChromiumPassword(value, aesKey) and a helper to get aesKey from Local State via a spawned PowerShell one-liner using ProtectedData.Unprotect.
+4. electron/main.cjs: add ipcMain.handle('peak:detect-browser-passwords') and ('peak:read-browser-passwords', browserId) mirroring the bookmarks handlers; copy the locked db to a temp file before reading.
+5. electron/preload.cjs: expose detectBrowserPasswords / readBrowserPasswords (mirror whatever bookmark bridge calls already exist there).
+6. VaultPage.tsx (or wherever "Import Bookmarks"-style modal lives): add the same "Detected on this PC" UI for passwords, calling the new IPC, mapping results into VaultItem and reusing the existing dedupe-by (url, username, secret) logic from handleImportCsv.
+7. Test with a throwaway Chrome profile/password before using on real data. Never log decrypted passwords.
+8. Release as a new version using the Release flow below once working.
+
+# HANDOFF: Peak Browser - 4.8.0 (Published)
+
+## State (2026-12-24)
+- 4.7.1 published (Google sign-in fix).
+- Released in 4.8.0: src/components/pages/NewTabPage.tsx: widget size switch (Compact/Normal/Large, confirmed looks great) and CSS-only polish (class peak-polish).
+
+## Plan, in order
+1. DONE: polish verified.
+2. Import passwords from other browsers: CSV export from Chrome/Edge/Brave/Firefox into the existing E2EE Vault, local only. First ask for the Vault component files; do not guess. Never ask the user to paste passwords or the CSV into chat. Remind them to delete the CSV after import.
+3. DONE: 4.8.0 released. Item 2 Import CSV added in VaultPage.tsx (not yet tested or released).
+4. Still open: confirm installed app shows 4.7.1 in About and What's New; tour guide not checked.
+
+# HANDOFF: Peak Browser (FloresOps) - v4.7.1 (Published)
+
+## Current State - 4.7.1 (published 2026-12-24)
+- Fixed Google sign-in "browser may not be secure": electron/main.cjs sends a Firefox user agent on accounts.google.com only (GOOGLE_LOGIN_UA). If Google blocks again, check this first.
+- GitHub release 4.7.1 published with notes. Backup taken before build.
+
+## Open / Verify
+- Installed app auto-updates to 4.7.1; About and What's New show 4.7.1.
+- Tour guide not checked.
+- Earlier open items below still apply.
+
+
 # HANDOFF: Peak Browser (FloresOps) ? v4.7.0 (Published)
 
 ## How to help me

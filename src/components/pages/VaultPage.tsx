@@ -155,6 +155,21 @@ export function VaultPage({
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const recoveryFileRef = useRef<HTMLInputElement | null>(null);
 
+  const [detectedPasswordSources, setDetectedPasswordSources] = useState<Array<{ id: string; label: string; count: number; protectedCount: number }>>([]);
+  const [importingPasswordSource, setImportingPasswordSource] = useState<string | null>(null);
+
+  useEffect(() => {
+    const api = (window as any).peakDesktop;
+    if (!api || typeof api.detectBrowserPasswords !== 'function') return;
+    let cancelled = false;
+    api.detectBrowserPasswords()
+      .then((list: any) => {
+        if (!cancelled && Array.isArray(list)) setDetectedPasswordSources(list);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [unlockedItems]);
+
   useEffect(() => {
     let cancelled = false;
     if (envelope && isWebCryptoAvailable()) {
@@ -451,6 +466,54 @@ export function VaultPage({
       setError('Import failed. Choose a passwords CSV exported from your browser.');
     } finally {
       input.value = '';
+    }
+  };
+
+  const handleImportPasswordsFromBrowser = async (browserId: string) => {
+    if (!unlockedItems) return;
+    const api = (window as any).peakDesktop;
+    if (!api || typeof api.readBrowserPasswords !== 'function') return;
+    setError(null);
+    setNotice(null);
+    setImportingPasswordSource(browserId);
+    try {
+      const result = await api.readBrowserPasswords(browserId);
+      if (!result || !Array.isArray(result.items)) {
+        setError('Could not read saved passwords from that browser.');
+        return;
+      }
+      const keyOf = (u?: string, n?: string, p?: string) => JSON.stringify([u || '', n || '', p || '']);
+      const seen = new Set(unlockedItems.map((i) => keyOf(i.url, i.username, i.secret)));
+      const added: VaultItem[] = [];
+      for (const item of result.items) {
+        if (!item || !item.password) continue;
+        const link = item.url && /^https?:\/\//i.test(item.url) ? item.url : undefined;
+        const user = item.username ? String(item.username).trim() || undefined : undefined;
+        const pass = String(item.password);
+        const key = keyOf(link, user, pass);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        added.push({
+          id: `vault-${Date.now()}-${added.length}-${Math.random().toString(36).slice(2, 6)}`,
+          title: String(item.title || 'Imported login'),
+          category: 'Credential',
+          username: user,
+          secret: pass,
+          url: link,
+          updatedAt: Date.now(),
+        });
+      }
+      if (added.length) await onUpdateItems([...added, ...unlockedItems]);
+      const protectedCount = Number(result.protectedCount) || 0;
+const skippedDupes = result.items.length - added.length;
+let msg = 'Imported ' + added.length + ' logins from ' + (result.sourceLabel || browserId);
+if (skippedDupes > 0) msg += ', skipped ' + skippedDupes + ' duplicates';
+if (protectedCount > 0) msg += '. ' + protectedCount + ' newer logins use Chrome App-Bound Encryption (v20) and cannot be imported automatically - use Chrome Password Manager > Export passwords (CSV), then Import CSV (delete the CSV after)';
+setNotice(msg + '.');
+    } catch {
+      setError('Import failed while reading saved passwords.');
+    } finally {
+      setImportingPasswordSource(null);
     }
   };
 
@@ -917,6 +980,28 @@ export function VaultPage({
                     Import CSV
                     <input type="file" accept=".csv" className="hidden" onChange={(e) => void handleImportCsv(e)} />
                   </label>
+                  {detectedPasswordSources.map((src) => {
+  const canImport = src.count > 0;
+  const title = canImport
+    ? 'Import ' + src.count + ' legacy v10 logins from ' + src.label + (src.protectedCount > 0 ? '. ' + src.protectedCount + ' newer v20 logins are App-Bound encrypted and need CSV export.' : '')
+    : src.protectedCount + ' ' + src.label + ' logins are protected by App-Bound Encryption (v20). Use the browser Password Manager > Export passwords (CSV), then Import CSV.';
+  return (
+    <button
+      key={src.id}
+      type="button"
+      title={title}
+      disabled={!canImport || importingPasswordSource === src.id}
+      onClick={() => void handleImportPasswordsFromBrowser(src.id)}
+      className="px-2.5 py-1 text-[11px] font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] hover:bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-muted)] cursor-pointer disabled:opacity-50"
+    >
+      {importingPasswordSource === src.id
+        ? 'Importing ' + src.label + '...'
+        : canImport
+        ? 'Import ' + src.count + ' from ' + src.label
+        : src.protectedCount + ' protected (CSV)'}
+    </button>
+  );
+})}
                   <button
                     type="button"
                     onClick={() => setShowGenerator((v) => !v)}

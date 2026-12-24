@@ -1,3 +1,42 @@
+# HANDOFF: Peak Browser (FloresOps) - v4.10.0 (Published)
+
+## How to help me
+- I'm a vibe coder with a weak memory. Give ONE small step per message and wait for confirmation. Never dump numbered lists.
+- Exact PowerShell commands and exact file paths only. Short, no fluff (limited free plan).
+- Patchers: use `@' ... '@ | node -` stdin. Never two clipboard items or `node -e`.
+- Never guess file contents; verify first. CRLF endings, UTF-8 no BOM.
+- Never overwrite HANDOFF.md with short notes without asking.
+- Kill Peak/Electron before builds: `Get-Process Peak,electron -ErrorAction SilentlyContinue | Stop-Process -Force`
+- Verify in the NEW build, not the installed app.
+
+## Release flow
+```
+npm version X.Y.Z --no-git-tag-version
+robocopy "C:\projects\peak-browser" "C:\projects\peak-browser-backup" /MIR /XD node_modules dist release
+npm run desktop:build
+# verify release\latest.yml
+.\publish-release.ps1 -Version X.Y.Z
+gh release edit X.Y.Z --repo timothydaveflores-cloud/peak-releases --notes-file release\notes-X.Y.Z.md
+```
+
+## Current State - 4.10.0 (published 2026-12-25)
+- 4.10.0 assets live: latest.yml, PeakBrowserSetup.exe, PeakBrowserSetup.exe.blockmap (not draft, not prerelease).
+- **Vault: Browser password import (local-only):**
+  - Created `electron/sqlite-lite.cjs` (dependency-free SQLite reader; page 1 header is at byte 100 and cell pointers are relative to page base).
+  - `electron/main.cjs`: `getKnownBrowserPasswordFiles()`, DPAPI unwrap via PowerShell `-EncodedCommand` (`System.Security.Cryptography.ProtectedData`), AES-256-GCM decrypt for Chromium v10/v11, IPC `peak:detect-browser-passwords` and `peak:read-browser-passwords` (copies locked Login Data DB to temp, never logs passwords).
+  - `electron/preload.cjs`: exposes `detectBrowserPasswords` / `readBrowserPasswords`.
+  - `src/components/pages/VaultPage.tsx`: shows `Import N from <Browser>` buttons or `N protected (CSV)` when only v20 rows exist; reuses CSV dedupe logic.
+  - **Key limitation:** Chrome/Edge/Brave v127+ use App-Bound Encryption (`v20`), which cannot be decrypted by a third-party app. Most real saved logins are v20 (blacklisted/never-save rows are often v10). Fallback is browser Password Manager > Export passwords (CSV) -> Peak Vault **Import CSV** -> delete CSV.
+  - `better-sqlite3` is NOT used (no native rebuild needed; `npmRebuild: false` in electron-builder.json).
+- **Still from 4.9.0:** Castlabs Electron `45.2.1+wvcus` + Widevine + `electron/afterSign.cjs` VMP signing (Netflix plays); 4.7.1 Google UA fix; 4.8.0 widget sizes/polish + CSV import.
+- Files touched 4.10.0: electron/sqlite-lite.cjs, electron/main.cjs, electron/preload.cjs, src/components/pages/VaultPage.tsx, package.json, HANDOFF.md.
+
+## Open / Verify
+- Auto-update 4.9.0 -> 4.10.0 + What's New reads 4.10.0.
+- Live 2nd-listener test for Share system audio still pending.
+- Backlog: real Recap stats (Top Visited Sites + Quarter/Year toggle), PDF in-browser viewer.
+
+
 # HANDOFF: Peak Browser (FloresOps) ? v4.9.0 (Published)
 
 ## How to help me

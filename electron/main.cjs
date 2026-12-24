@@ -10,8 +10,10 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
 const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents, Notification, components } = require('electron');
 const http = require('http');
 const fs = require('fs');
+const crypto = require('crypto');
+const { readLogins } = require('./sqlite-lite.cjs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 // Performance: GPU raster + zero-copy make scrolling/animation smoother
 app.commandLine.appendSwitch('enable-gpu-rasterization');
@@ -1913,6 +1915,189 @@ ipcMain.handle('peak:read-browser-bookmarks', (_event, browserId) => {
     const items = readAndFlattenChromiumBookmarks(src.file);
     return { sourceLabel: src.label, items };
   } catch {
+    return null;
+  }
+});
+
+// ---------- Browser password import (local only, never logged) ----------
+function getKnownBrowserPasswordFiles() {
+  const sources = [];
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA || '';
+    if (local) {
+      const add = (id, label, root) => {
+        sources.push({
+          id,
+          label,
+          loginData: path.join(root, 'Default', 'Login Data'),
+          localState: path.join(root, 'Local State'),
+        });
+      };
+      add('edge', 'Microsoft Edge', path.join(local, 'Microsoft', 'Edge', 'User Data'));
+      add('chrome', 'Google Chrome', path.join(local, 'Google', 'Chrome', 'User Data'));
+      add('brave', 'Brave', path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data'));
+    }
+  } else if (process.platform === 'darwin') {
+    const home = app.getPath('home');
+    const add = (id, label, root) => {
+      sources.push({
+        id,
+        label,
+        loginData: path.join(root, 'Default', 'Login Data'),
+        localState: path.join(root, 'Local State'),
+      });
+    };
+    add('edge', 'Microsoft Edge', path.join(home, 'Library', 'Application Support', 'Microsoft Edge'));
+    add('chrome', 'Google Chrome', path.join(home, 'Library', 'Application Support', 'Google', 'Chrome'));
+    add('brave', 'Brave', path.join(home, 'Library', 'Application Support', 'BraveSoftware', 'Brave-Browser'));
+  }
+  return sources;
+}
+
+function dpapiUnprotectBase64(base64Text) {
+  try {
+    if (process.platform !== 'win32') return null;
+    const script = "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String($env:PEAK_DPAPI_B64); $u=[System.Security.Cryptography.ProtectedData]::Unprotect($b,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser); [Convert]::ToBase64String($u)";
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    const res = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
+      env: { ...process.env, PEAK_DPAPI_B64: base64Text },
+      encoding: 'utf8',
+      timeout: 15000,
+      windowsHide: true,
+    });
+    if (!res || res.status !== 0) return null;
+    const out = String(res.stdout || '').trim();
+    if (!out) return null;
+    return Buffer.from(out, 'base64');
+  } catch {
+    return null;
+  }
+}
+
+function getChromiumAesKey(localStatePath) {
+  try {
+    if (!fs.existsSync(localStatePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(localStatePath, 'utf8'));
+    const encB64 = raw && raw.os_crypt && typeof raw.os_crypt.encrypted_key === 'string' ? raw.os_crypt.encrypted_key : '';
+    if (!encB64) return null;
+    const full = Buffer.from(encB64, 'base64');
+    const prefix = full.subarray(0, 5).toString('latin1');
+    if (full.length <= 5 || prefix !== 'DPAPI') {
+      console.log('[passwords] key prefix mismatch:', JSON.stringify(prefix), 'len:', full.length);
+      return null;
+    }
+    const blob = full.subarray(5);
+    const key = dpapiUnprotectBase64(blob.toString('base64'));
+    console.log('[passwords] dpapi key length:', key ? key.length : 0);
+    if (!key || key.length !== 32) return null;
+    return key;
+  } catch (err) {
+    console.log('[passwords] getChromiumAesKey error:', err && err.message ? err.message : String(err));
+    return null;
+  }
+}
+
+function decryptChromiumPassword(value, aesKey) {
+  try {
+    if (!value || !Buffer.isBuffer(value) || value.length === 0) return '';
+    const tag3 = value.subarray(0, 3).toString('latin1');
+    if (tag3 !== 'v10' && tag3 !== 'v11') return '';
+    if (!aesKey) return '';
+    if (value.length < 3 + 12 + 16) return '';
+    const nonce = value.subarray(3, 15);
+    const tag = value.subarray(value.length - 16);
+    const ct = value.subarray(15, value.length - 16);
+    const dec = crypto.createDecipheriv('aes-256-gcm', aesKey, nonce);
+    dec.setAuthTag(tag);
+    const out = Buffer.concat([dec.update(ct), dec.final()]);
+    return out.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function copyLoginDbToTemp(loginDataPath) {
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'peak-login-'));
+  const dst = path.join(dir, 'Login Data');
+  fs.copyFileSync(loginDataPath, dst);
+  return { dir, file: dst };
+}
+
+ipcMain.handle('peak:detect-browser-passwords', () => {
+  const detected = [];
+  for (const src of getKnownBrowserPasswordFiles()) {
+    try {
+      if (!fs.existsSync(src.loginData)) continue;
+      const tmp = copyLoginDbToTemp(src.loginData);
+      let rows = [];
+      try { rows = readLogins(tmp.file); } finally { try { fs.rmSync(tmp.dir, { recursive: true, force: true }); } catch {} }
+      let count = 0, protectedCount = 0;
+      for (const r of rows) {
+        if (r.blacklisted_by_user === 1) continue;
+        if (!r.password_value || r.password_value.length === 0) continue;
+        const tag = r.password_value.subarray(0, 3).toString('latin1');
+        if (tag === 'v10' || tag === 'v11') count++;
+        else if (tag === 'v20') protectedCount++;
+      }
+      if (count > 0 || protectedCount > 0) detected.push({ id: src.id, label: src.label, count, protectedCount });
+    } catch {
+      // ignore unreadable/locked profiles
+    }
+  }
+  return detected;
+});
+
+ipcMain.handle('peak:read-browser-passwords', (_event, browserId) => {
+  if (browserId !== 'edge' && browserId !== 'chrome' && browserId !== 'brave') return null;
+  const src = getKnownBrowserPasswordFiles().find((x) => x.id === browserId);
+  if (!src) return null;
+  try {
+    if (!fs.existsSync(src.loginData)) return null;
+    const tmp = copyLoginDbToTemp(src.loginData);
+    let rows = [];
+    try { rows = readLogins(tmp.file); } finally { try { fs.rmSync(tmp.dir, { recursive: true, force: true }); } catch {} }
+    let v10Count = 0, v20Count = 0, skipped = 0;
+    for (const r of rows) {
+      if (r.blacklisted_by_user === 1) { skipped++; continue; }
+      if (!r.password_value || r.password_value.length === 0) { skipped++; continue; }
+      const tag = r.password_value.subarray(0, 3).toString('latin1');
+      if (tag === 'v10' || tag === 'v11') v10Count++;
+      else if (tag === 'v20') v20Count++;
+      else skipped++;
+    }
+    let aesKey = null;
+    if (v10Count > 0) {
+      aesKey = getChromiumAesKey(src.localState);
+      console.log('[passwords] source:', browserId, 'v10:', v10Count, 'v20:', v20Count, 'aesKey:', aesKey ? 'ok(' + aesKey.length + ')' : 'null');
+    } else {
+      console.log('[passwords] source:', browserId, 'v10: 0', 'v20:', v20Count, 'aesKey: not-needed');
+    }
+    const items = [];
+    let v10Decrypted = 0;
+    if (aesKey) {
+      for (const r of rows) {
+        if (r.blacklisted_by_user === 1) continue;
+        if (!r.password_value || r.password_value.length === 0) continue;
+        const tag = r.password_value.subarray(0, 3).toString('latin1');
+        if (tag !== 'v10' && tag !== 'v11') continue;
+        const password = decryptChromiumPassword(r.password_value, aesKey);
+        if (!password) continue;
+        v10Decrypted++;
+        const url = /^https?:\/\//i.test(r.origin_url || '') ? r.origin_url : (r.signon_realm || '');
+        let title = url;
+        try { title = new URL(url).hostname.replace(/^www\./i, '') || url; } catch {}
+        items.push({
+          title: title || 'Imported login',
+          url: url || undefined,
+          username: r.username_value || undefined,
+          password,
+        });
+      }
+    }
+    console.log('[passwords] rows:', rows.length, 'v10Decrypted:', v10Decrypted, 'items:', items.length);
+    return { sourceLabel: src.label, items, protectedCount: v20Count };
+  } catch (err) {
+    console.log('[passwords] error:', err && err.message ? err.message : String(err));
     return null;
   }
 });

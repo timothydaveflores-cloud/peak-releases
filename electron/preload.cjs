@@ -224,6 +224,15 @@ contextBridge.exposeInMainWorld('peakDesktop', {
     }
     return ipcRenderer.invoke('peak:read-browser-bookmarks', browserId);
   },
+  detectBrowserPasswords: () => {
+    return ipcRenderer.invoke('peak:detect-browser-passwords');
+  },
+  readBrowserPasswords: (browserId) => {
+    if (browserId !== 'edge' && browserId !== 'chrome' && browserId !== 'brave') {
+      return Promise.resolve(null);
+    }
+    return ipcRenderer.invoke('peak:read-browser-passwords', browserId);
+  },
   onUpdateStatus: (callback) => {
     const handler = (_event, status) => {
       if (status && typeof status.state === 'string') callback(status);

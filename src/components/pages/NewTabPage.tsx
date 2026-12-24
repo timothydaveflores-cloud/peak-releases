@@ -46,6 +46,14 @@ interface NewTabPageProps {
 
 const RECAP_NOTES_KEY = 'peak_recap_2026_notes_v1';
 const PEAK_SITE_VISITS_KEY = 'peak_site_visits_v1';
+const PEAK_WIDGET_TODOS_KEY = 'peak_widget_todos_v1';
+
+interface PeakReminder {
+  id: string;
+  text: string;
+  at: number;
+  notified: boolean;
+}
 
 interface SiteVisitEntry {
   domain: string;
@@ -88,7 +96,7 @@ export function NewTabPage({
 }: NewTabPageProps) {
   const [query, setQuery] = useState('');
   const [now, setNow] = useState(() => new Date());
-  const [pageIndex, setPageIndex] = useState<0 | 1>(0);
+  const [pageIndex, setPageIndex] = useState<0 | 1 | 2>(0);
   const [recapNotes, setRecapNotes] = useState(() => {
     try {
       return window.localStorage.getItem(RECAP_NOTES_KEY) || '';
@@ -100,6 +108,119 @@ export function NewTabPage({
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
   const wheelLockUntil = useRef<number>(0);
+  const [todos, setTodos] = useState<Array<{ id: string; text: string; date: string; done: boolean }>>(() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem(PEAK_WIDGET_TODOS_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter((t) => t && typeof t.text === 'string' && typeof t.date === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [todoDraft, setTodoDraft] = useState('');
+  const [calCursor, setCalCursor] = useState<Date>(() => {
+    const d = new Date();
+    d.setDate(1);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  });
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PEAK_WIDGET_TODOS_KEY, JSON.stringify(todos));
+    } catch {
+      // ignore storage errors
+    }
+  }, [todos]);
+
+  const toDateKey = (d: Date) =>
+    d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const todayKey = toDateKey(now);
+  const calYear = calCursor.getFullYear();
+  const calMonth = calCursor.getMonth();
+  const calDaysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+  const calFirstDow = new Date(calYear, calMonth, 1).getDay();
+  const todoDates = new Set(todos.map((t) => t.date));
+  const visibleTodos = todos.filter((t) => t.date === selectedDate);
+  const moveMonth = (delta: number) => {
+    setCalCursor((prev) => {
+      const d = new Date(prev);
+      d.setMonth(d.getMonth() + delta);
+      return d;
+    });
+  };
+  const addTodo = () => {
+    const text = todoDraft.trim();
+    if (!text) return;
+    setTodos((prev) => [
+      { id: 't-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), text, date: selectedDate, done: false },
+      ...prev,
+    ]);
+    setTodoDraft('');
+  };
+  const toggleTodo = (id: string) => {
+    setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
+  };
+  const removeTodo = (id: string) => {
+    setTodos((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  // Reminders (synced to Electron main; native Windows notification while Peak is open)
+  const [reminders, setReminders] = useState<PeakReminder[]>(() => {
+    try {
+      const raw = JSON.parse(window.localStorage.getItem('peak_reminders_v1') || '[]');
+      return Array.isArray(raw) ? raw.filter((r) => r && typeof r.text === 'string' && typeof r.at === 'number') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [reminderText, setReminderText] = useState('');
+  const [reminderDate, setReminderDate] = useState(() => selectedDate);
+  const [reminderTime, setReminderTime] = useState(() => {
+    const d = new Date(Date.now() + 5 * 60000);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  });
+
+  useEffect(() => {
+    const api = (window as any).peakDesktop;
+    if (!api || typeof api.getReminders !== 'function') return;
+    api.getReminders().then((list: PeakReminder[]) => { if (Array.isArray(list)) setReminders(list); }).catch(() => {});
+    const off = typeof api.onRemindersUpdated === 'function'
+      ? api.onRemindersUpdated((list: PeakReminder[]) => { if (Array.isArray(list)) setReminders(list); })
+      : null;
+    return () => { if (typeof off === 'function') off(); };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('peak_reminders_v1', JSON.stringify(reminders));
+    } catch {
+      // ignore storage errors
+    }
+  }, [reminders]);
+
+  const pushReminders = (next: PeakReminder[]) => {
+    setReminders(next);
+    const api = (window as any).peakDesktop;
+    if (api && typeof api.syncReminders === 'function') {
+      api.syncReminders(next).then((saved: PeakReminder[]) => { if (Array.isArray(saved)) setReminders(saved); }).catch(() => {});
+    }
+  };
+  const addReminder = () => {
+    const text = reminderText.trim();
+    if (!text || !reminderDate || !reminderTime) return;
+    const at = new Date(reminderDate + 'T' + reminderTime + ':00').getTime();
+    if (!Number.isFinite(at)) return;
+    const next = [...reminders, { id: 'r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6), text, at, notified: false }].sort((a, b) => a.at - b.at);
+    pushReminders(next);
+    setReminderText('');
+  };
+  const removeReminder = (id: string) => {
+    pushReminders(reminders.filter((r) => r.id !== id));
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30000);
@@ -124,7 +245,7 @@ export function NewTabPage({
   const [topVisited, setTopVisited] = useState<SiteVisitEntry[]>(() => readTopVisitedSites(5));
 
   useEffect(() => {
-    if (pageIndex === 1) setTopVisited(readTopVisitedSites(5));
+    if (pageIndex === 2) setTopVisited(readTopVisitedSites(5));
   }, [pageIndex]);
 
   const heroHeadingClass = isDarkPhoto
@@ -176,7 +297,15 @@ export function NewTabPage({
     touchStartX.current = null;
     touchStartY.current = null;
     if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-      setPageIndex(dx < 0 ? 1 : 0);
+      setPageIndex((prev) =>
+        dx < 0
+          ? prev < 2
+            ? ((prev + 1) as 0 | 1 | 2)
+            : prev
+          : prev > 0
+          ? ((prev - 1) as 0 | 1 | 2)
+          : prev
+      );
     }
   };
 
@@ -185,9 +314,28 @@ export function NewTabPage({
     if (nowMs < wheelLockUntil.current) return;
     if (Math.abs(e.deltaX) > 45 && Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.8) {
       wheelLockUntil.current = nowMs + 450;
-      setPageIndex(e.deltaX > 0 ? 1 : 0);
+      setPageIndex((prev) =>
+        e.deltaX > 0
+          ? prev < 2
+            ? ((prev + 1) as 0 | 1 | 2)
+            : prev
+          : prev > 0
+          ? ((prev - 1) as 0 | 1 | 2)
+          : prev
+      );
     }
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (e.key === 'ArrowRight') setPageIndex((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev));
+      else if (e.key === 'ArrowLeft') setPageIndex((prev) => (prev > 0 ? ((prev - 1) as 0 | 1 | 2) : prev));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
     <div
@@ -198,14 +346,16 @@ export function NewTabPage({
     >
       {/* Horizontal Pager Track */}
       <div
-        className="flex-1 min-h-0 flex transition-transform duration-300 ease-out"
+        className="flex-1 min-h-0 flex transition-transform duration-300 ease-out will-change-transform"
         style={{
-          width: '200%',
-          transform: `translateX(-${pageIndex * 50}%)`,
+          width: '300%',
+          transform: `translate3d(-${pageIndex * 33.333333}%, 0, 0)`,
+          willChange: 'transform',
+          backfaceVisibility: 'hidden',
         }}
       >
         {/* PAGE 1: Existing Home */}
-        <div className="w-1/2 h-full overflow-y-auto vesper-scroll">
+        <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
           <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-9">
             <header className="space-y-3">
               <div className="flex flex-wrap items-end justify-between gap-4">
@@ -474,8 +624,145 @@ export function NewTabPage({
           </div>
         </div>
 
-        {/* PAGE 2: 2026 Recap (Local-first) */}
-        <div className="w-1/2 h-full overflow-y-auto vesper-scroll">
+        {/* PAGE 2: Widgets (Calendar + local to-dos) */}
+        <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
+          <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--vesper-accent)]">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Widgets</span>
+                </div>
+                <h2 className={'font-display font-semibold text-2xl ' + heroHeadingClass}>
+                  {'Calendar, Tasks & Reminders'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPageIndex(0)}
+                className="px-3 py-1.5 text-xs font-medium rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)]/90 text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer"
+              >
+                Back to Home
+              </button>
+            </header>
+
+            <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)]/90 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <button type="button" onClick={() => moveMonth(-1)} aria-label="Previous month" className="px-2 py-1 text-xs rounded border border-[var(--vesper-border)] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] cursor-pointer">Prev</button>
+                  <p className="text-xs font-semibold text-[var(--vesper-text)]">
+                    {calCursor.toLocaleDateString([], { month: 'long', year: 'numeric' })}
+                  </p>
+                  <button type="button" onClick={() => moveMonth(1)} aria-label="Next month" className="px-2 py-1 text-xs rounded border border-[var(--vesper-border)] text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] cursor-pointer">Next</button>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center">
+                  {['Su','Mo','Tu','We','Th','Fr','Sa'].map((d) => (
+                    <span key={d} className="text-[10px] font-medium text-[var(--vesper-text-subtle)] py-0.5">{d}</span>
+                  ))}
+                  {Array.from({ length: calFirstDow }).map((_, i) => (
+                    <span key={'sp-' + i} />
+                  ))}
+                  {Array.from({ length: calDaysInMonth }).map((_, i) => {
+                    const dayNum = i + 1;
+                    const dateObj = new Date(calCursor.getFullYear(), calCursor.getMonth(), dayNum);
+                    const key = toDateKey(dateObj);
+                    const isToday = key === todayKey;
+                    const isSelected = key === selectedDate;
+                    const hasTodo = todoDates.has(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => { setSelectedDate(key); setReminderDate(key); }}
+                        className={'relative h-7 rounded text-[11px] tabular-nums cursor-pointer transition-colors ' + (isSelected ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] font-semibold' : isToday ? 'border border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)]')}
+                      >
+                        {dayNum}
+                        {hasTodo && <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[var(--vesper-accent)]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)]/90 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--vesper-text)]">Tasks</p>
+                  <p className="text-[11px] text-[var(--vesper-text-muted)] tabular-nums">{selectedDate}</p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={todoDraft}
+                    onChange={(e) => setTodoDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTodo(); } }}
+                    placeholder="Add a task..."
+                    className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/60 text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                  />
+                  <button type="button" onClick={addTodo} className="px-2.5 py-1.5 text-xs font-medium rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] cursor-pointer">Add</button>
+                </div>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto vesper-scroll">
+                  {visibleTodos.length === 0 ? (
+                    <p className="text-[11px] text-[var(--vesper-text-subtle)]">No tasks for this day.</p>
+                  ) : (
+                    visibleTodos.map((t) => (
+                      <div key={t.id} className="flex items-center gap-2 rounded border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/40 px-2 py-1.5">
+                        <button type="button" onClick={() => toggleTodo(t.id)} aria-label="Toggle task" className={'w-4 h-4 shrink-0 rounded border text-[10px] leading-none flex items-center justify-center cursor-pointer ' + (t.done ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] border-[var(--vesper-accent)]' : 'border-[var(--vesper-border-strong)] text-transparent')}>?</button>
+                        <span className={'flex-1 min-w-0 text-xs break-words ' + (t.done ? 'line-through text-[var(--vesper-text-subtle)]' : 'text-[var(--vesper-text)]')}>{t.text}</span>
+                        <button type="button" onClick={() => removeTodo(t.id)} aria-label="Remove task" className="text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-text)] text-xs cursor-pointer">{'\u00D7'}</button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+                          <div className="md:col-span-2 p-4 rounded-[var(--vesper-radius)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)]/90 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--vesper-text)]">Reminders</p>
+                  <p className="text-[11px] text-[var(--vesper-text-muted)]">Fires a Windows notification while Peak is open</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <input
+                    value={reminderText}
+                    onChange={(e) => setReminderText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addReminder(); } }}
+                    placeholder="Add a reminder..."
+                    className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/60 text-[var(--vesper-text)] placeholder:text-[var(--vesper-text-subtle)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                  />
+                  <input
+                    type="date"
+                    value={reminderDate}
+                    onChange={(e) => setReminderDate(e.target.value)}
+                    aria-label="Reminder date"
+                    className="px-2 py-1.5 text-xs rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/60 text-[var(--vesper-text)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                  />
+                  <input
+                    type="time"
+                    value={reminderTime}
+                    onChange={(e) => setReminderTime(e.target.value)}
+                    aria-label="Reminder time"
+                    className="px-2 py-1.5 text-xs rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/60 text-[var(--vesper-text)] focus:border-[var(--vesper-accent)] focus:outline-none"
+                  />
+                  <button type="button" onClick={addReminder} className="px-2.5 py-1.5 text-xs font-medium rounded-[var(--vesper-radius-sm)] bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)] cursor-pointer">Add</button>
+                </div>
+                <div className="space-y-1.5 max-h-48 overflow-y-auto vesper-scroll">
+                  {reminders.length === 0 ? (
+                    <p className="text-[11px] text-[var(--vesper-text-subtle)]">No reminders yet.</p>
+                  ) : (
+                    reminders.map((r) => (
+                      <div key={r.id} className="flex items-center gap-2 rounded border border-[var(--vesper-border)] bg-[var(--vesper-chrome)]/40 px-2 py-1.5">
+                        <span className={'flex-1 min-w-0 text-xs break-words ' + (r.notified ? 'text-[var(--vesper-text-subtle)]' : 'text-[var(--vesper-text)]')}>{r.text}</span>
+                        <span className="text-[11px] tabular-nums text-[var(--vesper-text-muted)] shrink-0">{new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                        <span className={'text-[10px] px-1.5 py-0.5 rounded shrink-0 ' + (r.notified ? 'bg-[var(--vesper-surface-hover)] text-[var(--vesper-text-subtle)]' : 'bg-[var(--vesper-accent-soft)] text-[var(--vesper-accent)]')}>{r.notified ? 'Sent' : 'Scheduled'}</span>
+                        <button type="button" onClick={() => removeReminder(r.id)} aria-label="Remove reminder" className="text-[var(--vesper-text-subtle)] hover:text-[var(--vesper-text)] text-xs cursor-pointer shrink-0">{'\u00D7'}</button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        {/* PAGE 3: 2026 Recap (Local-first) */}
+        <div className="w-1/3 h-full overflow-y-auto vesper-scroll">
           <div className="relative z-10 max-w-4xl mx-auto px-6 py-10 sm:py-14 flex flex-col gap-6">
             <header className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
@@ -563,33 +850,36 @@ export function NewTabPage({
         <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--vesper-border)] bg-[var(--vesper-surface)]/90 backdrop-blur-md shadow-sm">
           <button
             type="button"
-            onClick={() => setPageIndex(0)}
+            onClick={() => setPageIndex((prev) => (prev > 0 ? ((prev - 1) as 0 | 1 | 2) : prev))}
             disabled={pageIndex === 0}
             aria-label="Previous home page"
             className="p-1 rounded-full text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] disabled:opacity-35 cursor-pointer"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
           </button>
+          {([
+            { idx: 0 as const, label: 'Home' },
+            { idx: 1 as const, label: 'Widgets' },
+            { idx: 2 as const, label: 'Recap' },
+          ]).map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => setPageIndex(p.idx)}
+              aria-label={`${p.label} page`}
+              className={`px-2.5 py-0.5 text-[11px] font-medium rounded-full transition-all cursor-pointer ${
+                pageIndex === p.idx
+                  ? 'bg-[var(--vesper-accent)] text-[var(--vesper-accent-fg)]'
+                  : 'text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)]'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
           <button
             type="button"
-            onClick={() => setPageIndex(0)}
-            aria-label="Home page 1"
-            className={`h-2 rounded-full transition-all cursor-pointer ${
-              pageIndex === 0 ? 'w-5 bg-[var(--vesper-accent)]' : 'w-2 bg-[var(--vesper-border-strong)]'
-            }`}
-          />
-          <button
-            type="button"
-            onClick={() => setPageIndex(1)}
-            aria-label="Recap page 2"
-            className={`h-2 rounded-full transition-all cursor-pointer ${
-              pageIndex === 1 ? 'w-5 bg-[var(--vesper-accent)]' : 'w-2 bg-[var(--vesper-border-strong)]'
-            }`}
-          />
-          <button
-            type="button"
-            onClick={() => setPageIndex(1)}
-            disabled={pageIndex === 1}
+            onClick={() => setPageIndex((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev))}
+            disabled={pageIndex === 2}
             aria-label="Next home page"
             className="p-1 rounded-full text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)] disabled:opacity-35 cursor-pointer"
           >

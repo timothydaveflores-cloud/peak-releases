@@ -234,6 +234,15 @@ contextBridge.exposeInMainWorld('peakDesktop', {
   getUpdateStatus: () => ipcRenderer.invoke('peak:get-update-status'),
   checkForUpdates: () => ipcRenderer.invoke('peak:check-for-updates'),
   installUpdate: () => ipcRenderer.invoke('peak:install-update'),
+  getReminders: () => ipcRenderer.invoke('peak:reminders-get'),
+  syncReminders: (list) => ipcRenderer.invoke('peak:reminders-sync', Array.isArray(list) ? list : []),
+  onRemindersUpdated: (callback) => {
+    const handler = (_event, list) => {
+      if (Array.isArray(list)) callback(list);
+    };
+    ipcRenderer.on('peak:reminders-updated', handler);
+    return () => ipcRenderer.removeListener('peak:reminders-updated', handler);
+  },
 });
 
 // Shortcuts pressed while a web page has focus are forwarded here by the main process

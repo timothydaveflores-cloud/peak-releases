@@ -14,6 +14,7 @@ import {
   Copy,
   Smartphone,
   Monitor,
+  MoreHorizontal,
 } from 'lucide-react';
 import type {
   ProfileId,
@@ -224,6 +225,7 @@ export function SocialsDrawer({
   const filteredNotes: SocialStatusNote[] = [];
 
   const [panelSize, setPanelSize] = useState<'rail' | 'mini' | 'expanded'>('mini');
+  const [menuOpen, setMenuOpen] = useState(false);
   if (!open) return null;
 
   const startConnect = (account: SocialAccount) => {
@@ -376,6 +378,19 @@ export function SocialsDrawer({
                   type="button"
                   title={acc.name}
                   onClick={() => {
+                    const overrideUrl = panelOverride?.url || '';
+                    let sameHost = false;
+                    if (overrideUrl) {
+                      try {
+                        const oh = new URL(overrideUrl).hostname.replace(/^www\./i, '');
+                        const ah = new URL(acc.baseUrl || acc.profileUrl || '').hostname.replace(/^www\./i, '');
+                        sameHost = Boolean(oh && ah && (oh === ah || oh.endsWith('.' + ah) || ah.endsWith('.' + oh)));
+                      } catch {}
+                    }
+                    if (sameHost) {
+                      setPanelSize('mini');
+                      return;
+                    }
                     onClearPanelOverride?.();
                     setLiveAccount(acc);
                     setPanelSize('mini');
@@ -419,69 +434,69 @@ export function SocialsDrawer({
       ) : (
         <>
 {/* Header */}
-      <div className="px-4 py-2.5 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2 bg-[var(--vesper-chrome)] shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          {(liveAccount || panelOverride) && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (liveAccount) {
-                    onOpenInTab(liveAccount.profileUrl, liveAccount.name);
-                  } else if (panelOverride) {
-                    const target = panelOverride;
-                    onClearPanelOverride?.();
-                    onOpenInTab(target.url, target.title);
-                  }
-                }}
-                title={panelOverride ? 'Return to tab' : `Open ${liveAccount?.name} in new tab`}
-                aria-label={panelOverride ? 'Return to tab' : 'Open in new tab'}
-                className="px-2 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] font-medium text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-accent)] transition-colors cursor-pointer flex items-center gap-1"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                {panelOverride && <span>Tab</span>}
-              </button>
-              {panelOverride && !liveAccount && (
-                <button
-                  type="button"
-                  onClick={() => { setLiveAccount(null); onClearPanelOverride?.(); }}
-                  title="Back to socials list"
-                  aria-label="Back to socials list"
-                  className="px-1.5 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
-                >
-                  Socials
-                </button>
-              )}
-              {panelOverride && !liveAccount && (
-                <button
-                  type="button"
-                  onClick={() => onClearPanelOverride?.()}
-                  title="Close panel override"
-                  aria-label="Close panel override"
-                  className="px-1.5 py-1 rounded-[var(--vesper-radius-sm)] text-[11px] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
-                >
-                  Clear
-                </button>
-              )}
-            </>
+      <div className="px-3 py-2 border-b border-[var(--vesper-border)] flex items-center justify-between gap-2 bg-[var(--vesper-chrome)] shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          {liveAccount ? (
+            <span className="text-xs font-semibold truncate text-[var(--vesper-text)]">{liveAccount.name}</span>
+          ) : panelOverride ? (
+            <span className="text-xs font-semibold truncate text-[var(--vesper-text)]">{panelOverride.title || 'Web Panel'}</span>
+          ) : (
+            <span className="text-xs font-semibold text-[var(--vesper-text-muted)]">Socials</span>
           )}
-          <button
-            type="button"
-            onClick={() => setFloating((prev) => !prev)}
-            title={floating ? 'Dock side panel' : 'Detach mini window'}
-            aria-label={floating ? 'Dock side panel' : 'Detach mini window'}
-            className="p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
-          >
-            {floating ? (
-              <Minimize2 className="w-3.5 h-3.5" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5" />
+        </div>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {(liveAccount || panelOverride) && (
+            <button
+              type="button"
+              onClick={() => {
+                if (liveAccount) {
+                  onOpenInTab(liveAccount.profileUrl, liveAccount.name);
+                } else if (panelOverride) {
+                  const target = panelOverride;
+                  onClearPanelOverride?.();
+                  onOpenInTab(target.url, target.title);
+                }
+              }}
+              title={panelOverride ? 'Return to tab' : `Open ${liveAccount?.name} in new tab`}
+              aria-label={panelOverride ? 'Return to tab' : 'Open in new tab'}
+              className="p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              title="More options"
+              aria-label="More options"
+              className="p-1.5 rounded-[var(--vesper-radius-sm)] text-[var(--vesper-text-muted)] hover:bg-[var(--vesper-surface-hover)] hover:text-[var(--vesper-text)] transition-colors cursor-pointer"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+            {menuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+                <div className="absolute right-0 top-full mt-1 z-50 w-44 rounded-[var(--vesper-radius-sm)] border border-[var(--vesper-border)] bg-[var(--vesper-surface)] shadow-xl py-1">
+                  {(liveAccount || panelOverride) && (
+                    <button type="button" onClick={() => { setLiveAccount(null); onClearPanelOverride?.(); setMenuOpen(false); }} className="w-full text-left px-3 py-1.5 text-xs text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer">Back to Socials</button>
+                  )}
+                  <button type="button" onClick={() => { setFloating((p) => !p); setMenuOpen(false); }} className="w-full text-left px-3 py-1.5 text-xs text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)] cursor-pointer">{floating ? 'Dock panel' : 'Detach window'}</button>
+                  <div className="my-1 border-t border-[var(--vesper-border)]" />
+                  <div className="px-3 py-1 text-[10px] uppercase tracking-wide text-[var(--vesper-text-subtle)]">Size</div>
+                  {(['rail', 'mini', 'expanded'] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => { setPanelSize(sz); setMenuOpen(false); }}
+                      className={`w-full text-left px-3 py-1.5 text-xs cursor-pointer ${panelSize === sz ? 'text-[var(--vesper-accent)] font-semibold' : 'text-[var(--vesper-text)] hover:bg-[var(--vesper-surface-hover)]'}`}
+                    >
+                      {sz === 'rail' ? 'Rail' : sz === 'mini' ? 'Mini' : 'Expand'}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
-          </button>
-          <div className="flex items-center gap-0.5 mr-1">
-            <button type="button" onClick={() => setPanelSize('rail')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${isRail ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Rail</button>
-            <button type="button" onClick={() => setPanelSize('mini')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${panelSize === 'mini' ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Mini</button>
-            <button type="button" onClick={() => setPanelSize('expanded')} className={`px-1.5 py-0.5 text-[10px] rounded border cursor-pointer ${panelSize === 'expanded' ? 'border-[var(--vesper-accent)] text-[var(--vesper-text)]' : 'border-transparent text-[var(--vesper-text-muted)] hover:text-[var(--vesper-text)]'}`}>Expand</button>
           </div>
           <button
             type="button"

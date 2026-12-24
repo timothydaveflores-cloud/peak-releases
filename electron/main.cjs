@@ -7,7 +7,7 @@ function isBlockedGoogleHovercardUrl(rawUrl) {
     return false;
   }
 }
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents} = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, session, shell, net, nativeTheme, webContents, Notification } = require('electron');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -16,6 +16,10 @@ const { spawn } = require('child_process');
 // Performance: GPU raster + zero-copy make scrolling/animation smoother
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
+if (process.platform === 'win32') {
+  try { app.setAppUserModelId('com.floresops.peak'); } catch {}
+}
+app.commandLine.appendSwitch('disable-features', 'WebAuthentication,WebAuthenticationUseNativeWinApi,WebAuthenticationUI,WebAuthenticationConditionalUI');
 
 function gpuSettingsPath() {
   return path.join(app.getPath('userData'), 'peak-gpu-settings.json');
@@ -559,11 +563,14 @@ const AUTH_POPUP_HOSTS = [
   'github.com',
   'slack.com',
   'auth0.com',
+  'notion.so',
+  'notion.com',
+  'notion.site',
 ];
 
 function isAuthPopupRequest(rawUrl, disposition) {
   if (!rawUrl || rawUrl === 'about:blank') {
-    return disposition === 'new-window';
+    return disposition !== 'save-to-disk' && disposition !== 'other';
   }
   if (!/^https?:\/\//i.test(rawUrl)) return false;
   try {
@@ -2804,6 +2811,80 @@ ipcMain.handle('peak:google-voice-click-mic', async (_event, webContentsId) => {
     await new Promise((r) => setTimeout(r, 400));
   }
   return false;
+});
+
+// ---------- Local Reminders (zero telemetry) ----------
+function remindersFilePath() {
+  return path.join(app.getPath('userData'), 'peak-reminders.json');
+}
+function sanitizeReminders(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((r) => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.text === 'string' && typeof r.at === 'number' && Number.isFinite(r.at))
+    .map((r) => ({ id: String(r.id).slice(0, 80), text: String(r.text).slice(0, 300), at: Number(r.at), notified: Boolean(r.notified) }))
+    .slice(0, 200);
+}
+let peakReminders = [];
+try {
+  peakReminders = sanitizeReminders(JSON.parse(fs.readFileSync(remindersFilePath(), 'utf8')));
+} catch {
+  peakReminders = [];
+}
+function saveReminders() {
+  try { fs.writeFileSync(remindersFilePath(), JSON.stringify(peakReminders), 'utf8'); } catch {}
+}
+function broadcastReminders() {
+  broadcastToWindows('peak:reminders-updated', peakReminders);
+}
+function checkDueReminders() {
+  const nowMs = Date.now();
+  let changed = false;
+  for (const r of peakReminders) {
+    if (!r.notified && r.at <= nowMs) {
+      r.notified = true;
+      changed = true;
+      try {
+        if (Notification.isSupported()) {
+          const safeText = String(r.text).replace(/[<>&'"]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[ch]));
+          const toastXml = '<toast duration="long" scenario="reminder"><visual><binding template="ToastGeneric"><text>Peak Reminder</text><text>' + safeText + '</text></binding></visual><actions><action content="Dismiss" arguments="dismiss" activationType="background"/></actions></toast>';
+          const n = new Notification({ toastXml });
+          n.on('failed', () => {
+            try { new Notification({ title: 'Peak Reminder', body: r.text }).show(); } catch {}
+          });
+          n.on('click', () => {
+            try {
+              if (lastFocusedWindow && !lastFocusedWindow.isDestroyed()) {
+                if (lastFocusedWindow.isMinimized()) lastFocusedWindow.restore();
+                lastFocusedWindow.show();
+                lastFocusedWindow.focus();
+              }
+            } catch {}
+          });
+          n.show();
+        }
+      } catch {}
+    }
+  }
+  if (changed) {
+    saveReminders();
+    broadcastReminders();
+  }
+}
+let reminderTimer = null;
+ipcMain.handle('peak:reminders-get', () => peakReminders);
+ipcMain.handle('peak:reminders-sync', (_event, raw) => {
+  const prevById = new Map(peakReminders.map((r) => [r.id, r]));
+  peakReminders = sanitizeReminders(raw).map((r) => {
+    const prev = prevById.get(r.id);
+    return { ...r, notified: Boolean((prev && prev.notified) || r.notified) };
+  });
+  saveReminders();
+  broadcastReminders();
+  return peakReminders;
+});
+app.whenReady().then(() => {
+  if (!reminderTimer) reminderTimer = setInterval(checkDueReminders, 10000);
+  setTimeout(checkDueReminders, 2000);
 });
 
 app.on('window-all-closed', () => {
